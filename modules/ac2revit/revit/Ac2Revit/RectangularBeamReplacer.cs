@@ -71,7 +71,7 @@ public static class RectangularBeamReplacer
                     throw new InvalidDataException("Requires one tagged source beam DirectShape");
                 if(index.GetValueOrDefault(beam.LevelKey) is not Level level)throw new InvalidDataException("Source home level missing");
                 var d=beam.RawSource.GetProperty("details");
-                if(d.B("isSlanted") || d.S("anchorPoint")!="TopCenter" || d.D("arcAngle")!=0 || d.D("offset")!=0)
+                if(d.B("isSlanted") || d.S("anchorPoint") is not ("TopCenter" or "Center") || d.D("arcAngle")!=0 || d.D("offset")!=0)
                     throw new InvalidDataException("Plan exceeds supported rectangular beam cases");
                 t.Start();var options=t.GetFailureHandlingOptions();options.SetFailuresPreprocessor(new Failures(report,beam.SourceGuid));options.SetClearAfterRollback(true);t.SetFailureHandlingOptions(options);
                 string typeKey=Json.Hash(new{beam.Width,beam.Height,beam.MaterialKey});
@@ -107,8 +107,8 @@ public static class RectangularBeamReplacer
                 doc.Regenerate();
                 if(referenceLevel.AsElementId()!=level.Id)throw new InvalidDataException("Beam framing reference differs from source home story");
                 if(index.GetValueOrDefault("material:"+beam.MaterialKey.ToUpperInvariant()) is not Material material)throw new InvalidDataException("Source building material missing");
-                var mp=instance.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM);
-                if(mp==null || mp.IsReadOnly || !mp.Set(material.Id))throw new InvalidDataException("Beam structural material unavailable");
+                StructureGeometry.DetachAutomaticJoins(doc,instance);
+                if(!StructureGeometry.AssignMaterial(doc,instance,material))throw new InvalidDataException("Beam structural material unavailable");
                 doc.Regenerate();Verify(instance,beam,0);
                 // Exercise actual curve-driven family geometry before accepting a type.
                 if(newType)
@@ -127,7 +127,7 @@ public static class RectangularBeamReplacer
                 Storage.Tag(instance,project,beam.SourceGuid,"rect-beam-v1:"+Json.Hash(beam),beam.RawSource.GetRawText());
                 if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Native beam transaction rolled back");
                 types[typeKey]=symbol;index[beam.SourceGuid]=instance;
-                report.Add(beam.SourceGuid,"Beam","replaced","Native structural beam: source TopCenter, level and offsets; source material. Complete IFC prism preflight; actual solid bounds, volume and axis checked.",instance.UniqueId);
+                report.Add(beam.SourceGuid,"Beam","replaced","Native structural beam: IFC top centre, source level and material. Complete IFC prism preflight; actual solid bounds, volume and axis checked.",instance.UniqueId);
             }
             catch(Exception ex){if(t.GetStatus()==TransactionStatus.Started)t.RollBack();report.Add(beam.SourceGuid,"Beam","retained",ex.ToString());}
             progress?.Invoke(++done,beams.Count);

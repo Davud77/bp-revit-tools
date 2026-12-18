@@ -29,6 +29,6 @@ public static class MaterialGraphics
             material.Transparency=(int)Math.Round(transparency);changed++;
         }
         if(t.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Material graphics transaction rolled back");
-        report.Add("material-graphics","MaterialGraphics","updated",$"Shading RGB/transparency assigned for {changed} building materials; {missing} missing surface mappings. Appearance textures, face overrides and cut patterns are not imported.");
+        report.Add("material-graphics","MaterialGraphics","updated",$"Shading RGB/transparency assigned for {changed} building materials; {missing} missing surface mappings. Appearance textures excluded. Face overrides and cut patterns are separate stages.");
     }
 }

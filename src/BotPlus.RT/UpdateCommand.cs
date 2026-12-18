@@ -43,7 +43,7 @@ internal sealed class UpdateWindow : Window
     bool busy, closed;
 
     static Button MakeButton(string text) => new() { Content = text, Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 0, 8, 0) };
-    public UpdateWindow() : this(new HttpClient { Timeout = TimeSpan.FromMinutes(10) }, UpdateSession.DownloadsFolder, NotifyDownload) { }
+    public UpdateWindow() : this(new HttpClient { Timeout = TimeSpan.FromMinutes(10) }, () => OutputPaths.DirectoryFor("Обновления"), NotifyDownload) { }
 
     internal UpdateWindow(HttpClient http, Func<string> downloadFolder, Action<UpdateWindow, string> notifyDownload)
     {
@@ -90,7 +90,7 @@ internal sealed class UpdateWindow : Window
                 file = await new ReleaseClient(http).Download(update, downloadFolder(),
                     new Progress<int>(n => { if (!closed && busy) { progress.Value = n; stage.Text = $"Загрузка установщика · {n}%"; } }), cancellation.Token);
                 if (closed) return;
-                Log("INFO", $"Размер файла и SHA-256 подтверждены. Установщик сохранён в «Загрузки». {file}");
+                Log("INFO", $"Размер файла и SHA-256 подтверждены. Установщик сохранён: {file}");
                 progress.Value = 100;
                 stage.Text = "Установщик скачан. Сохраните модели и закройте Revit.";
             });
@@ -104,7 +104,7 @@ internal sealed class UpdateWindow : Window
     static void NotifyDownload(UpdateWindow window, string path)
     {
         if (MessageBox.Show(window,
-            $"Установщик скачан в папку «Загрузки».\n\nСохраните модели и закройте все окна Revit. Затем запустите {Path.GetFileName(path)}.\n\nПоказать установщик в Проводнике?",
+            $"Установщик скачан в «Загрузки\\BotPlus\\Обновления».\n\nСохраните модели и закройте все окна Revit. Затем запустите {Path.GetFileName(path)}.\n\nПоказать установщик в Проводнике?",
             "Обновление BotPlus RT скачано", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.No) == MessageBoxResult.Yes)
             window.RevealInstaller();
     }
@@ -113,7 +113,7 @@ internal sealed class UpdateWindow : Window
     {
         try
         {
-            if (file == null || !File.Exists(file)) throw new FileNotFoundException("Установщик не найден в папке «Загрузки». Скачайте файл заново.");
+            if (file == null || !File.Exists(file)) throw new FileNotFoundException("Установщик не найден. Скачайте файл заново.");
             string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
             Process.Start(new ProcessStartInfo(explorer, $"/select,\"{file}\"") { UseShellExecute = false });
         }

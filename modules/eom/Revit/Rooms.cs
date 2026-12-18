@@ -1,14 +1,18 @@
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Architecture;
 using Autodesk.Revit.DB.Structure;
+using Autodesk.Revit.UI;
 
 namespace BotPlus.Eom;
 
 /// <summary>Помещение проекта или связи АР. Transform переводит координаты связи в проект.</summary>
-internal sealed record RoomRef(Room Room, Transform Transform, string Source)
+internal sealed record RoomRef(Room Room, Transform Transform, string Source, RevitLinkInstance? Link = null)
 {
     /// <summary>Ключ хранения светотехнических свойств.</summary>
-    public string Key => Room.UniqueId;
+    public string Key => Link == null ? Room.UniqueId : $"{Link.UniqueId}|{Room.UniqueId}";
+    public ElementId? LinkId => Link?.Id;
+    internal RoomLight? Stored(IReadOnlyDictionary<string, RoomLight> stored) =>
+        stored.GetValueOrDefault(Key) ?? stored.GetValueOrDefault(Room.UniqueId);
     public string Number => Room.Number ?? "";
     public string Name => Room.get_Parameter(BuiltInParameter.ROOM_NAME)?.AsString() ?? Room.Name;
     public double AreaM2 => UnitUtils.ConvertFromInternalUnits(Room.Area, UnitTypeId.SquareMeters);
@@ -27,18 +31,58 @@ internal sealed record RoomRef(Room Room, Transform Transform, string Source)
 
 internal static class Rooms
 {
+    internal static void ShowOnPlan(UIDocument ui, RoomRef room)
+    {
+        var doc = ui.Document;
+        var linked = room.LinkId != null ? doc.GetElement(room.LinkId) as RevitLinkInstance : null;
+        if (room.LinkId != null && linked?.GetLinkDocument() == null)
+            throw new InvalidOperationException("Связь помещения недоступна.");
+        var level = room.Room.Level ?? throw new InvalidOperationException("У помещения нет уровня.");
+        var elevation = room.Transform.OfPoint(new XYZ(0, 0, level.ProjectElevation)).Z;
+        var plans = new FilteredElementCollector(doc).OfClass(typeof(ViewPlan)).Cast<ViewPlan>()
+            .Where(plan => !plan.IsTemplate && plan.ViewType == ViewType.FloorPlan && plan.GenLevel != null &&
+                (linked != null || plan.GenLevel.Id == level.Id))
+            .OrderBy(plan => plan.Id != ui.ActiveView.Id)
+            .ThenBy(plan => Math.Abs(plan.GenLevel.ProjectElevation - elevation));
+        var plan = plans.FirstOrDefault(candidate =>
+        {
+            using var visible = linked == null ? new FilteredElementCollector(doc, candidate.Id) :
+                new FilteredElementCollector(doc, candidate.Id, linked.Id);
+            return visible.OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType().ToElementIds().Contains(room.Room.Id);
+        }) ?? throw new InvalidOperationException("Помещение не видно ни на одном плане этажа.");
+
+        var box = room.Room.get_BoundingBox(null) ?? throw new InvalidOperationException("У помещения нет габаритов.");
+        var corners = (from x in new[] { box.Min.X, box.Max.X }
+                       from y in new[] { box.Min.Y, box.Max.Y }
+                       from z in new[] { box.Min.Z, box.Max.Z }
+                       select room.Transform.OfPoint(box.Transform.OfPoint(new XYZ(x, y, z)))).ToArray();
+        var reference = new Reference(room.Room);
+        if (linked != null) reference = reference.CreateLinkReference(linked);
+        if (ui.ActiveView.Id != plan.Id) ui.ActiveView = plan;
+        ui.Selection.SetReferences([reference]);
+        var view = ui.GetOpenUIViews().FirstOrDefault(item => item.ViewId == plan.Id);
+        double pad = UnitUtils.ConvertToInternalUnits(0.5, UnitTypeId.Meters);
+        double minX = corners.Min(point => point.DotProduct(plan.RightDirection)) - pad;
+        double maxX = corners.Max(point => point.DotProduct(plan.RightDirection)) + pad;
+        double minY = corners.Min(point => point.DotProduct(plan.UpDirection)) - pad;
+        double maxY = corners.Max(point => point.DotProduct(plan.UpDirection)) + pad;
+        var origin = plan.ViewDirection * corners[0].DotProduct(plan.ViewDirection);
+        view?.ZoomAndCenterRectangle(origin + plan.RightDirection * minX + plan.UpDirection * minY,
+            origin + plan.RightDirection * maxX + plan.UpDirection * maxY);
+    }
+
     /// <summary>Размещённые помещения проекта и всех загруженных связей.</summary>
     internal static List<RoomRef> Collect(Document doc)
     {
         var result = new List<RoomRef>();
-        void Add(Document source, Transform t, string name)
+        void Add(Document source, Transform t, string name, RevitLinkInstance? instance = null)
         {
             foreach (var room in new FilteredElementCollector(source).OfCategory(BuiltInCategory.OST_Rooms).WhereElementIsNotElementType().OfType<Room>())
-                if (room.Area > 0 && room.Location != null) result.Add(new(room, t, name));
+                if (room.Area > 0 && room.Location != null) result.Add(new(room, t, name, instance));
         }
         Add(doc, Transform.Identity, "Проект");
         foreach (var link in new FilteredElementCollector(doc).OfClass(typeof(RevitLinkInstance)).Cast<RevitLinkInstance>())
-            if (link.GetLinkDocument() is { } linked) Add(linked, link.GetTotalTransform(), linked.Title);
+            if (link.GetLinkDocument() is { } linked) Add(linked, link.GetTotalTransform(), link.Name, link);
         return result.OrderBy(r => r.Source != "Проект").ThenBy(r => r.Number, NaturalComparer.Instance).ToList();
     }
 
@@ -102,12 +146,43 @@ internal static class Rooms
 
     internal static bool CanPlace(FamilySymbol symbol) => symbol.Family.FamilyPlacementType == FamilyPlacementType.OneLevelBased;
 
-    /// <summary>Удаляет ранее расставленные BotPlus светильники помещения (уже удалённые вручную пропускаются).</summary>
-    internal static int Remove(Document doc, IEnumerable<string> uniqueIds)
+    internal static IReadOnlyList<ElementId> ExistingLights(UIDocument ui, IReadOnlyList<RoomRef> rooms)
     {
-        var ids = uniqueIds.Select(doc.GetElement).Where(e => e is FamilyInstance).Select(e => e.Id).ToList();
-        if (ids.Count > 0) doc.Delete(ids);
-        return ids.Count;
+        var doc = ui.Document;
+        var fixtures = new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_LightingFixtures)
+            .OfClass(typeof(FamilyInstance)).Cast<FamilyInstance>().Where(fixture => fixture.SuperComponent == null).ToArray();
+        if (fixtures.Length == 0) return [];
+        var ids = new HashSet<ElementId>();
+        double ceilingTolerance = UnitUtils.ConvertToInternalUnits(0.1, UnitTypeId.Meters);
+        foreach (var room in rooms)
+        {
+            var phaseId = room.Room.get_Parameter(BuiltInParameter.ROOM_PHASE).AsElementId();
+            if (room.Link is { } link)
+            {
+                var map = ((RevitLinkType)doc.GetElement(link.GetTypeId())).GetPhaseMap();
+                var viewPhase = ui.ActiveView.get_Parameter(BuiltInParameter.VIEW_PHASE)?.AsElementId();
+                var matching = map.Where(pair => pair.Value == phaseId).Select(pair => pair.Key).ToArray();
+                phaseId = viewPhase != null && matching.Contains(viewPhase) ? viewPhase : matching.Length == 1 ? matching[0] :
+                    throw new InvalidOperationException($"Откройте план со стадией, соответствующей помещению «{room.Number} {room.Name}» в связи.");
+            }
+            var phase = doc.GetElement(phaseId) as Phase ?? throw new InvalidOperationException("Не удалось определить стадию помещения.");
+            var box = room.Room.get_BoundingBox(null) ?? throw new InvalidOperationException("Не определены габариты помещения.");
+            var inverse = room.Transform.Inverse;
+            foreach (var fixture in fixtures)
+            {
+                if (fixture.GetPhaseStatus(phase.Id) is not (ElementOnPhaseStatus.New or ElementOnPhaseStatus.Existing)) continue;
+                if (room.Link == null && fixture.get_Room(phase) is { } associated)
+                {
+                    if (associated.Id == room.Room.Id) ids.Add(fixture.Id);
+                    continue;
+                }
+                var point = inverse.OfPoint(fixture.GetTransform().Origin);
+                if (point.Z >= box.Min.Z && point.Z <= box.Max.Z + ceilingTolerance &&
+                    room.Room.IsPointInRoom(new XYZ(point.X, point.Y, ProbeZ(box))))
+                    ids.Add(fixture.Id);
+            }
+        }
+        return ids.ToArray();
     }
 
     static Level HostLevel(Document doc, double elevation) =>

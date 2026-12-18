@@ -37,7 +37,7 @@ def prepare(out,limit=0,manifest_path=None,ifc_path=None,ifc_model=None,frame=No
     geometry_cache={}
     def mesh(obj):
         if obj.id() in geometry_cache:return geometry_cache[obj.id()]
-        points,faces,parts,cursor=[],[],[],0;styles=StyleAccumulator()
+        points,faces,parts,cursor=[],[],[],0;styles=StyleAccumulator(model)
         for item in body_products(obj):
             shape=ifcopenshell.geom.create_shape(settings,item)
             v=apply_frame(np.array(shape.geometry.verts).reshape(-1,3),frame);f=np.array(shape.geometry.faces,dtype=int).reshape(-1,3)

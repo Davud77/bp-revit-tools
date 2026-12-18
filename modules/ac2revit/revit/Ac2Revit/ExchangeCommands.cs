@@ -25,9 +25,45 @@ public sealed class TransferCommand : IExternalCommand
     public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)=>ExchangeCommands.Export(data.Application,true,ref message);
 }
 [Transaction(TransactionMode.Manual)]
+public sealed class BuildFrameCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
+        =>Run(data.Application,ref message);
+    internal static Result Run(UIApplication ui,ref string message)
+    {
+        try
+        {
+            var path=ExchangeServices.LastSession();
+            if(!PipelineRunner.IsPipeline(path))throw new InvalidDataException("Для каркаса нужен готовый экспорт JSON + IFC.");
+            ExchangeCommands.NewProject(ui,path,ExchangeServices.LastTemplate(ui.Application.DefaultProjectTemplate));
+            return Command.RunPath(ui,path,ref message,mode:AssemblyMode.Frame);
+        }
+        catch(OperationCanceledException){return Result.Cancelled;}
+        catch(Exception ex){message=ex.Message;return Result.Failed;}
+    }
+}
+[Transaction(TransactionMode.Manual)]
+public sealed class EnrichCommand : IExternalCommand
+{
+    public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
+        =>Run(data.Application,ref message);
+    internal static Result Run(UIApplication ui,ref string message)
+    {
+        try
+        {
+            var doc=ui.ActiveUIDocument?.Document;
+            if(doc==null || doc.IsFamilyDocument || doc.IsReadOnly)throw new InvalidDataException("Откройте доступный для записи RVT каркаса.");
+            return Command.RunPath(ui,FrameLink.Resolve(doc),ref message,mode:AssemblyMode.Enrich);
+        }
+        catch(Exception ex){message=ex.Message;return Result.Failed;}
+    }
+}
+[Transaction(TransactionMode.Manual)]
 public sealed class BuildLatestCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData data,ref string message,ElementSet elements)
+        =>Run(data.Application,ref message);
+    internal static Result Run(UIApplication ui,ref string message)
     {
         try
         {
@@ -35,12 +71,12 @@ public sealed class BuildLatestCommand : IExternalCommand
             var dialog=new TaskDialog("Сборка экспорта"){MainInstruction="Куда собрать последний завершённый экспорт?",MainContent=path,
                 CommonButtons=TaskDialogCommonButtons.Cancel};
             dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Создать новый проект Revit","Исходная модель Revit остаётся открытой.");
-            if(data.Application.ActiveUIDocument?.Document is Document doc && !doc.IsFamilyDocument && !doc.IsReadOnly)
+            if(ui.ActiveUIDocument?.Document is Document doc && !doc.IsFamilyDocument && !doc.IsReadOnly)
                 dialog.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Использовать текущий проект","Повторный импорт использует сохранённые GUID элементов.");
             var selected=dialog.Show();
             if(selected==TaskDialogResult.Cancel)return Result.Cancelled;
-            if(selected==TaskDialogResult.CommandLink1)ExchangeCommands.NewProject(data.Application,path,ExchangeServices.LastTemplate(data.Application.Application.DefaultProjectTemplate));
-            return Command.RunPath(data.Application,path,ref message);
+            if(selected==TaskDialogResult.CommandLink1)ExchangeCommands.NewProject(ui,path,ExchangeServices.LastTemplate(ui.Application.DefaultProjectTemplate));
+            return Command.RunPath(ui,path,ref message);
         }
         catch(OperationCanceledException){return Result.Cancelled;}
         catch(Exception ex){message=ex.Message;return Result.Failed;}
@@ -62,7 +98,12 @@ public sealed class ContinueSessionCommand : IExternalCommand
         {
             var dialog=new OpenFileDialog{Title="Выберите session.json сохранённого экспорта",Filter="Сеанс Archicad|session.json|JSON|*.json",InitialDirectory=ExchangeServices.Sessions};
             if(dialog.ShowDialog()!=true)return Result.Cancelled;
-            return ExchangeCommands.Export(data.Application,true,ref message,ExchangeServices.CheckedPath(dialog.FileName));
+            var action=new TaskDialog("Продолжить сеанс"){MainInstruction="Что сделать после подготовки экспорта?",CommonButtons=TaskDialogCommonButtons.Cancel};
+            action.AddCommandLink(TaskDialogCommandLinkId.CommandLink1,"Только экспорт","Сохранить выгрузку без создания модели Revit.");
+            action.AddCommandLink(TaskDialogCommandLinkId.CommandLink2,"Экспортировать и собрать","Перейти к выбору режима сборки RVT.");
+            var result=action.Show();
+            if(result is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2))return Result.Cancelled;
+            return ExchangeCommands.Export(data.Application,result==TaskDialogResult.CommandLink2,ref message,ExchangeServices.CheckedPath(dialog.FileName));
         }
         catch(OperationCanceledException){return Result.Cancelled;}
         catch(Exception ex){message=ex.Message;return Result.Failed;}
@@ -76,10 +117,11 @@ internal static class ExchangeCommands
         {
             var window=new ExchangeWindow(ui.MainWindowHandle,build,ui.ActiveUIDocument?.Document is Document d && !d.IsFamilyDocument && !d.IsReadOnly,ui.Application.DefaultProjectTemplate,resumeSession);
             if(window.ShowDialog()!=true)return Result.Cancelled;
+            if(window.RelationWarning.Length>0)TaskDialog.Show("Ac2Revit — неполные связи",window.RelationWarning);
             if(window.ExportOnly){TaskDialog.Show("Экспорт IFC","IFC сохранён: "+window.ExportFolder+"\nДля открытия IFC используйте Файл → Открыть → IFC в Revit.");ExchangeServices.OpenFolder(window.ExportFolder);return Result.Succeeded;}
-            if(!build){TaskDialog.Show("Экспорт Archicad","Экспорт и подготовка завершены.\n\n"+window.PipelinePath+"\n\nНажмите «Собрать экспорт» для построения модели.");return Result.Succeeded;}
+            if(!build){TaskDialog.Show("Экспорт Archicad","Экспорт и подготовка завершены.\n\n"+window.PipelinePath+"\n\nНажмите «Собрать каркас» (JSON + IFC) или «Собрать полностью» для построения модели.");return Result.Succeeded;}
             if(window.CreateNewProject)NewProject(ui,window.PipelinePath,window.TemplatePath,window.OutputPath);
-            return Command.RunPath(ui,window.PipelinePath,ref message);
+            return Command.RunPath(ui,window.PipelinePath,ref message,mode:window.BuildMode);
         }
         catch(OperationCanceledException){return Result.Cancelled;}
         catch(Exception ex){message=ex.Message;return Result.Failed;}
@@ -88,7 +130,7 @@ internal static class ExchangeCommands
     {
         if(string.IsNullOrWhiteSpace(output))
         {
-            var dialog=new SaveFileDialog{Title="Сохранить импортируемую модель Revit",Filter="Модель Revit|*.rvt",FileName="Archicad.rvt",InitialDirectory=ExchangeServices.Outputs,OverwritePrompt=false};
+            var dialog=new SaveFileDialog{Title="Сохранить импортируемую модель Revit",Filter="Модель Revit|*.rvt",FileName=Path.GetFileName(ExchangeServices.DefaultModelPath(ExchangeServices.LastProjectName())),InitialDirectory=ExchangeServices.Outputs,OverwritePrompt=false};
             if(dialog.ShowDialog()!=true)throw new OperationCanceledException("Создание модели отменено.");output=dialog.FileName;
         }
         output=Path.GetFullPath(output);
@@ -131,8 +173,9 @@ internal sealed class ImportProgress : IDisposable
             "beamBodies"=>"Геометрия балок", "rectangularBeams"=>"Прямоугольные балки", "nativeCutBeams"=>"Подрезки балок",
             "openingsAndFillings" or "openingCuts"=>"Проёмы", "fillingDoor"=>"Двери", "fillingWindow"=>"Окна",
             "roomSeparators"=>"Границы помещений", "wallJoinsAndRooms"=>"Сопряжения и помещения", "wallTopology"=>"Сопряжения стен",
+            "evaluatedWallPreparation"=>"Подготовка тел стен Archicad", "evaluatedWallGeometry"=>"Сверка стен с Archicad",
             "zoneAreas"=>"Площади помещений", "roomBoundaryAudit"=>"Проверка границ помещений", "views"=>"Планы и 3D-вид", "levelExtents"=>"Границы уровней по зданию", "surfacePaint"=>"Цвета поверхностей", "wallRoofAttach"=>"Верх стен по крыше",
-            "serviceCuts"=>"Служебные вырезы", "nativeDimensions"=>"Нативные размеры", "nativeTerrain"=>"Рельеф Mesh → Toposolid", "columnCompletion"=>"Дополнение колонн", "gridLabels"=>"Подписи осей",
+            "serviceCuts"=>"Служебные вырезы", "nativeDimensions"=>"Нативные размеры", "openZoneRecovery"=>"Границы открытых помещений", "roomTags"=>"Марки помещений", "nativeTerrain"=>"Рельеф Mesh → Toposolid", "columnCompletion"=>"Дополнение колонн", "gridLabels"=>"Подписи осей",
             "roomSeparatorRecheck"=>"Проверка границ помещений", "separatorAudit"=>"Аудит разделителей", "hatchAudit"=>"Аудит штриховок", "sourceCoverage"=>"Проверка полноты переноса",
             "memoryCheckpoint"=>"Сохранение и повторное открытие RVT",
             "elements"=>"Построение элементов", "referencePlanes"=>"Привязки стен", _=>name

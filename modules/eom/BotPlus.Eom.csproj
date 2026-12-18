@@ -15,4 +15,5 @@
     <Compile Include="../../src/Shared/BotPlusUi.cs" Link="Shared/BotPlusUi.cs" />
     <Compile Include="../../src/Shared/FillHandle.cs" Link="Shared/FillHandle.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../src/Shared/OutputPaths.cs" Link="Shared/OutputPaths.cs" /></ItemGroup>
 </Project>

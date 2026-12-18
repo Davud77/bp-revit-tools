@@ -35,9 +35,22 @@ await mkdir(path.join(stage, 'modules/openings'), { recursive: true });
 await cp(path.join(repo, 'Выходные данные/Сборочные данные/dotnet/BotPlus.Openings/bin/Release/net8.0-windows/BotPlus.Openings.dll'), path.join(stage, 'modules/openings/BotPlus.Openings.dll'));
 await mkdir(path.join(stage, 'modules/eom'), { recursive: true });
 await cp(path.join(repo, 'Выходные данные/Сборочные данные/dotnet/BotPlus.Eom/bin/Release/net8.0-windows/BotPlus.Eom.dll'), path.join(stage, 'modules/eom/BotPlus.Eom.dll'));
+await mkdir(path.join(stage, 'modules/hotkeys'), { recursive: true });
+await cp(path.join(repo, 'Выходные данные/Сборочные данные/dotnet/BotPlus.Hotkeys/bin/Release/net8.0-windows/BotPlus.Hotkeys.dll'), path.join(stage, 'modules/hotkeys/BotPlus.Hotkeys.dll'));
 const ac = path.join(stage, 'modules/ac2revit');
 await mkdir(path.join(ac, 'dist/Revit2026'), { recursive: true });
 await cp(path.join(repo, 'Выходные данные/Сборочные данные/dotnet/Ac2Revit/bin/Release/net8.0-windows/Ac2Revit.dll'), path.join(ac, 'dist/Revit2026/Ac2Revit.dll'));
+const core = 'BotPlus.Ac2Revit.Core.dll';
+for (const host of ['BotPlus.Launcher', 'Ac2Revit']) {
+  const bytes = await readFile(path.join(repo, 'Выходные данные/Сборочные данные/dotnet', host, 'bin/Release/net8.0-windows', core));
+  const destination = path.join(ac,'dist/Revit2026',core);
+  if (host === 'BotPlus.Launcher') await writeFile(destination, bytes);
+  else if (!bytes.equals(await readFile(destination))) throw new Error('Ac2Revit core mismatch between hosts');
+}
+for (const ext of ['exe', 'dll', 'runtimeconfig.json', 'deps.json']) {
+  const file = 'BotPlus.Launcher.' + ext;
+  await cp(path.join(repo, 'Выходные данные/Сборочные данные/dotnet/BotPlus.Launcher/bin/Release/net8.0-windows', file), path.join(ac,'dist/Revit2026',file));
+}
 const filter = file => !/[/\\](__pycache__|bin|obj)([/\\]|$)|\.pyc$/i.test(file);
 for (const dir of ['tools', 'exporter', 'contracts', 'config'])
   await cp(path.join(repo, 'modules/ac2revit', dir), path.join(ac, dir), { recursive: true, filter: file => filter(file) && !/exchange-settings\.json$|\.local\.json$/i.test(file) });

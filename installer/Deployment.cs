@@ -12,6 +12,8 @@ namespace BotPlus.RT.Setup;
 static partial class Deployment
 {
     public static readonly string Version = typeof(Deployment).Assembly.GetName().Version!.ToString(3);
+    internal static readonly string SetupPath = Environment.GetEnvironmentVariable("BOTPLUS_SETUP_EXE") ?? Environment.ProcessPath!;
+    internal static readonly int SetupPid = int.TryParse(Environment.GetEnvironmentVariable("BOTPLUS_SETUP_PID"), out int pid) ? pid : Environment.ProcessId;
     const string AddinId = "DE07865F-0FBF-4CC3-B71E-AC2B149113E6";
     const string RegistryKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\BotPlus.RT";
     static readonly string Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BotPlus.RT");
@@ -107,9 +109,10 @@ static partial class Deployment
         var xml = $"<?xml version=\"1.0\" encoding=\"utf-8\"?><RevitAddIns><AddIn Type=\"Application\"><Name>BotPlus RT</Name><Assembly>{assembly}</Assembly><AddInId>{AddinId}</AddInId><FullClassName>BotPlus.RT.Application</FullClassName><VendorId>BTPL</VendorId><VendorDescription>BotPlus RT: MCP, Ac2Revit, ОВ, Отверстия, ЭОМ</VendorDescription></AddIn></RevitAddIns>";
         DisableLegacyManifests();
         AtomicWithBackup(Manifest, xml);
+        LauncherShortcut(Release,install:true);
         Step(92, "Регистрация версии и удаления в Windows");
         var setupCopy = Path.Combine(App, "BotPlus.RT.Setup.exe");
-        if (!string.Equals(Environment.ProcessPath, setupCopy, StringComparison.OrdinalIgnoreCase)) File.Copy(Environment.ProcessPath!, setupCopy, true);
+        if (!string.Equals(SetupPath, setupCopy, StringComparison.OrdinalIgnoreCase)) File.Copy(SetupPath, setupCopy, true);
         using var uninstall = Registry.CurrentUser.CreateSubKey(RegistryKey);
         uninstall.SetValue("DisplayName", "BotPlus RT для Revit 2026");
         uninstall.SetValue("DisplayVersion", Version); uninstall.SetValue("Publisher", "BotPlus");
@@ -158,6 +161,7 @@ static partial class Deployment
                 && a.Element("Assembly")?.Value.StartsWith(App + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true);
             if (owns) { Backup(Manifest); File.Delete(Manifest); }
         }
+        LauncherShortcut(release,install:false);
         RestoreLegacyManifests();
         progress?.Report(new(55, "Архивирование сеансов Ac2Revit")); Log("Архивирование сеансов Ac2Revit");
         PreserveSessions();
@@ -166,6 +170,33 @@ static partial class Deployment
         Directory.Delete(App, true);
         Log("Uninstalled; settings, snapshots, models and configuration backups preserved.");
         progress?.Report(new(100, "Надстройка удалена, данные сохранены"));
+    }
+
+    static void LauncherShortcut(string release, bool install)
+    {
+        try
+        {
+            var target=Path.Combine(release,"modules","ac2revit","dist","Revit2026","BotPlus.Launcher.exe");
+            var link=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),"BotPlus RT.lnk");
+            if(!install && !File.Exists(link))return;
+            if(install && !File.Exists(target))throw new FileNotFoundException("Лаунчер не найден",target);
+            dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true)!)!;
+            dynamic shortcut=shell.CreateShortcut(link);
+            if(File.Exists(link))
+            {
+                string old=shortcut.TargetPath;
+                if(!Path.GetFileName(old).Equals("BotPlus.Launcher.exe",StringComparison.OrdinalIgnoreCase)
+                    || !old.StartsWith(Data+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+                {Log("Существующий пользовательский ярлык не изменён: "+link);return;}
+                if(!install){if(old.Equals(target,StringComparison.OrdinalIgnoreCase))File.Delete(link);return;}
+            }
+            shortcut.TargetPath=target;
+            shortcut.WorkingDirectory=Path.GetDirectoryName(target)!;
+            shortcut.IconLocation=target+",0";
+            shortcut.Description="BotPlus RT — экспорт Archicad → Revit";
+            shortcut.Save();
+        }
+        catch(Exception ex){Log("Не удалось обновить ярлык BotPlus RT: "+ex.Message);}
     }
 
     static void RunNode(string release, params string[] args)

@@ -6,7 +6,7 @@ class SourceIfcIndex:
     def __init__(self, manifest, model):
         self.products=defaultdict(list)
         self.tags=defaultdict(list)
-        self.sources={e['sourceGuid'].upper():e for e in manifest['elements']}
+        self.sources={e['sourceGuid'].upper():e for rows in (manifest['elements'],manifest.get('layerExcludedIdentities', [])) for e in rows}
         self.reverse={}
         for product in model.by_type('IfcProduct'):
             self.products[product.GlobalId].append(product)

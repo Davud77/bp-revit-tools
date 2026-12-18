@@ -23,7 +23,7 @@ internal static class BotPlusSettings
 {
     internal const string Follow = "follow", Light = "light", Dark = "dark";
     /// <summary>Модули, которыми можно управлять в настройках плагина.</summary>
-    internal static readonly string[] Panels = ["MCP", "Ac2Revit", "ОВ", "Отверстия", "ЭОМ", "Марки", "Спецификации", "Виды", "Копирование"];
+    internal static readonly string[] Panels = ["MCP", "Ac2Revit", "ОВ", "Отверстия", "ЭОМ", "Марки", "Спецификации", "Виды", "Копирование", "Горячие клавиши"];
     internal static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BotPlus RT", "settings.json");
 
     internal static string ThemeMode { get; private set; } = Follow;
@@ -81,7 +81,12 @@ internal static class BotPlusTheme
         catch { return false; }
     }
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+#if BOTPLUS_CORE
+    static bool RevitDark() => HostDark?.Invoke() ?? true;
+    internal static Func<bool>? HostDark { get; set; }
+#else
     static bool RevitDark() => Autodesk.Revit.UI.UIThemeManager.CurrentTheme == Autodesk.Revit.UI.UITheme.Dark;
+#endif
 
     static SolidColorBrush Brush(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
 

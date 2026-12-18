@@ -4,6 +4,7 @@ using TaskDialog = Autodesk.Revit.UI.TaskDialog;
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using BotPlus.Shared;
 using HeatLossViewer.Export;
 
 namespace HeatLossViewer;
@@ -20,19 +21,33 @@ public class ExportViewCommand : IExternalCommand
             var building = new RevitRoomExtractor().Extract(doc);
             if (building.Rooms.Count == 0)
             {
-                TaskDialog.Show("Выгрузка 3D", "Нет помещений с площадью и пригодным контуром.\n" + string.Join("\n", building.Warnings.Take(12)));
+                new TaskDialog("Выгрузка 3D")
+                {
+                    MainInstruction = "Нет помещений с площадью и пригодным контуром.",
+                    ExpandedContent = string.Join("\n", building.Warnings)
+                }.Show();
                 return Result.Cancelled;
             }
-            var paths = new BuildingExportWriter().Write(building, Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "RevitHeatLossExport"));
+            string suffix = Guid.NewGuid().ToString("N")[..8];
+            string folder = $"{OutputPaths.ProjectName(building.ProjectName)} — {building.ExportedAt:yyyy-MM-dd HH-mm-ss} — {suffix}";
+            var paths = new BuildingExportWriter().Write(building, Path.Combine(OutputPaths.DirectoryFor("ОВ"), folder));
             try { Process.Start(new ProcessStartInfo(paths.Html) { UseShellExecute = true }); }
             catch (Exception ex)
             {
-                TaskDialog.Show("Экспорт завершён", $"Файлы сохранены в {Path.GetDirectoryName(paths.Html)}.\nБраузер не открылся: {ex.Message}");
+                new TaskDialog("Выгрузка 3D")
+                {
+                    MainInstruction = "Файлы сохранены. Откройте HTML вручную.",
+                    MainContent = paths.Html,
+                    ExpandedContent = ex.Message
+                }.Show();
+                return Result.Succeeded;
             }
             if (building.Warnings.Count > 0)
-                TaskDialog.Show("Экспорт завершён с замечаниями", $"Помещений: {building.Rooms.Count}.\n" +
-                    string.Join("\n", building.Warnings.Take(10)) + "\nПолный список — в building.json и HTML.");
+                new TaskDialog("Выгрузка 3D")
+                {
+                    MainInstruction = $"Помещений в выгрузке — {building.Rooms.Count}",
+                    MainContent = $"Замечания ({building.Warnings.Count}) — на вкладке «Логи» в просмотрщике."
+                }.Show();
             return Result.Succeeded;
         }
         catch (Exception ex)

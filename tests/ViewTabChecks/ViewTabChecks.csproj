@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
+    <RevitInstallDir Condition="'$(RevitInstallDir)' == ''">C:\Program Files\Autodesk\Revit 2026</RevitInstallDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Xceed.Wpf.AvalonDock"><HintPath>$(RevitInstallDir)\Xceed.Wpf.AvalonDock.dll</HintPath><Private>false</Private></Reference>
+    <Compile Include="../../src/BotPlus.RT/ViewTab*.cs" Exclude="../../src/BotPlus.RT/ViewTabService.cs" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+  </ItemGroup>
+</Project>

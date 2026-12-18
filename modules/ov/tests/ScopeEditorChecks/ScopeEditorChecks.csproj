@@ -4,4 +4,5 @@
     <Compile Include="../../HeatLossViewer/ProjectCalculationEditor.cs" Link="ProjectCalculationEditor.cs" />
     <Compile Include="../../HeatLossViewer/Export/ProjectCalculationInputs.cs" Link="ProjectCalculationInputs.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../../../src/Shared/OutputPaths.cs" Link="Shared/OutputPaths.cs" /></ItemGroup>
 </Project>

@@ -9,17 +9,20 @@ namespace BotPlus.Eom;
 
 internal sealed class EquipmentLibraryWindow : Window
 {
+    readonly ComboBox profiles = new() { MinWidth = 180, Margin = new Thickness(8, 0, 0, 0) };
+    HashSet<BuiltInCategory> custom;
+    string Profile => (string)profiles.SelectedItem;
     readonly StackPanel categoryChoices = new();
     readonly Dictionary<BuiltInCategory, CheckBox> checks = [];
 
     internal EquipmentLibraryWindow(IntPtr owner, EquipmentLibrary library, EquipmentLibraryIndexer indexer,
         Action<string> startIndex, Action<string> openIndex,
-        IReadOnlyDictionary<BuiltInCategory, string> available, HashSet<BuiltInCategory> selected, Action<HashSet<BuiltInCategory>> saveCategories,
+        IReadOnlyDictionary<BuiltInCategory, string> available, string profile, HashSet<BuiltInCategory> customCategories, Action<string, HashSet<BuiltInCategory>> saveCategories,
         EomSettings? heights, string? projectTitle, Action<EomSettings, Action<string>> saveHeights)
     {
         Title = "Настройки Базы УГО";
         Width = 580;
-        Height = 430;
+        Height = 560;
         MinWidth = 480;
         MinHeight = 340;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -27,11 +30,14 @@ internal sealed class EquipmentLibraryWindow : Window
         new WindowInteropHelper(this).Owner = owner;
         BotPlusTheme.Apply(this);
 
+        custom = customCategories.ToHashSet();
+        profiles.ItemsSource = EquipmentProfiles.Groups.Keys.Append(EquipmentProfiles.Custom).ToArray();
+        profiles.SelectedItem = profile;
         var tabs = new TabControl();
         tabs.Items.Add(new TabItem { Header = "Библиотека", Content = BuildLibraryTab(library, indexer, startIndex, openIndex) });
         tabs.Items.Add(new TabItem { Header = "Категории", Content = BuildCategoriesTab(saveCategories) });
         tabs.Items.Add(new TabItem { Header = "Высоты вставки", Content = BuildHeightsTab(heights, projectTitle, saveHeights) });
-        AddCategories(available, selected);
+        AddCategories(available);
         EomUi.Layout(this, tabs, null, EomUi.Buttons(EomUi.Button("Закрыть", Close)));
     }
 
@@ -84,13 +90,32 @@ internal sealed class EquipmentLibraryWindow : Window
         return content;
     }
 
-    FrameworkElement BuildCategoriesTab(Action<HashSet<BuiltInCategory>> save)
+    FrameworkElement BuildCategoriesTab(Action<string, HashSet<BuiltInCategory>> save)
     {
         var panel = new DockPanel { Margin = new Thickness(12) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(new TextBlock { Text = "Набор категорий", VerticalAlignment = VerticalAlignment.Center });
+        AutomationProperties.SetName(profiles, "Набор категорий");
+        row.Children.Add(profiles);
+        DockPanel.SetDock(row, Dock.Top);
+        panel.Children.Add(row);
         var hint = EomUi.Hint("Показывать только отмеченные категории в проекте и библиотеке.");
         DockPanel.SetDock(hint, Dock.Top);
         panel.Children.Add(hint);
         var result = EomUi.Hint("");
+        profiles.SelectionChanged += (_, _) =>
+        {
+            var selected = EquipmentProfiles.Resolve(Profile, custom);
+            foreach (var pair in checks) pair.Value.IsChecked = selected.Contains(pair.Key);
+            result.Text = "";
+        };
+        void Customize()
+        {
+            custom = checks.Where(pair => pair.Value.IsChecked == true).Select(pair => pair.Key).ToHashSet();
+            profiles.SelectedItem = EquipmentProfiles.Custom;
+            result.Text = "";
+        }
+        categoryChoices.AddHandler(Button.ClickEvent, new RoutedEventHandler((_, _) => Customize()));
         var controls = new StackPanel();
         controls.Children.Add(result);
         controls.Children.Add(EomUi.Buttons(
@@ -98,7 +123,7 @@ internal sealed class EquipmentLibraryWindow : Window
             EomUi.Button("Снять все", () => SetAll(false)),
             EomUi.Button("Сохранить категории", () =>
             {
-                save(checks.Where(pair => pair.Value.IsChecked == true).Select(pair => pair.Key).ToHashSet());
+                save(Profile, custom.ToHashSet());
                 result.Text = "Категории сохранены.";
             })));
         DockPanel.SetDock(controls, Dock.Bottom);
@@ -109,14 +134,16 @@ internal sealed class EquipmentLibraryWindow : Window
         void SetAll(bool value)
         {
             foreach (var check in checks.Values) check.IsChecked = value;
+            Customize();
         }
     }
 
     internal void SetCategories(IReadOnlyDictionary<BuiltInCategory, string> categories) =>
-        AddCategories(categories, checks.Where(pair => pair.Value.IsChecked == true).Select(pair => pair.Key).ToHashSet());
+        AddCategories(categories);
 
-    void AddCategories(IReadOnlyDictionary<BuiltInCategory, string> categories, HashSet<BuiltInCategory> selected)
+    void AddCategories(IReadOnlyDictionary<BuiltInCategory, string> categories)
     {
+        var selected = EquipmentProfiles.Resolve(Profile, custom);
         checks.Clear();
         categoryChoices.Children.Clear();
         foreach (var pair in categories.OrderBy(pair => pair.Value, StringComparer.CurrentCultureIgnoreCase))

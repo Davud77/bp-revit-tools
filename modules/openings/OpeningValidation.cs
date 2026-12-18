@@ -58,6 +58,20 @@ public static class OpeningValidation
                 var upper=new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>().First(l=>l.Name=="Проверка — 3 м");var source=registry.Holes.First(h=>h.Geometry.Orientation==HoleOrientation.Floor);
                 var copy=HoleWorkflow.Copy(registry.Project,source,engineer,0,0,3000,upper.UniqueId,upper.Name,3000);copy.Mark="ОВ-005";registry.Holes.Add(copy);HoleChecks.SetShaft([source,copy],engineer);HoleMarkers.Update(doc,copy);HoleStore.Save(doc,registry);
             });
+            HoleStore.InTransaction(doc,"Проверка смены семейства задания",()=>
+            {
+                var copy=registry.Holes.Last();
+                string FamilyName()=>((DirectShapeType)doc.GetElement(HoleMarkers.Marker(doc,copy)!.GetTypeId())).FamilyName;
+                var initial=copy.Geometry;string originalFamily=FamilyName();
+                var opposite=initial.Shape==HoleShape.Round?HoleShape.Rectangle:HoleShape.Round;
+                HoleWorkflow.Change(copy,engineer,HoleDimensions.ConvertShape(initial,opposite),new(),"Проверка формы");
+                HoleMarkers.Update(doc,copy);
+                if(FamilyName()==originalFamily)throw new InvalidOperationException("Семейство задания не изменилось.");
+                HoleWorkflow.Change(copy,engineer,initial,new(),"Возврат исходной формы");
+                HoleMarkers.Update(doc,copy);
+                if(FamilyName()!=originalFamily)throw new InvalidOperationException("Не восстановлено семейство задания.");
+                HoleStore.Save(doc,registry);
+            });
             doc.SaveAs(output,new SaveAsOptions{MaximumBackups=1});doc.Close(false);doc=app.OpenDocumentFile(output);
             var reopened=HoleStore.Read(doc);if(reopened.Holes.Count!=5||reopened.Holes.Count(h=>h.FullyApproved)!=4||reopened.Holes.SelectMany(h=>h.CutIds).Count()!=4)throw new InvalidOperationException("Потеря реестра или вырезов после открытия.");
             if(HoleMonitor.Reconcile(doc,reopened)!=0)throw new InvalidOperationException("Сохранённые маркеры ошибочно распознаны как изменённые.");

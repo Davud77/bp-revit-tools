@@ -14,7 +14,7 @@ internal static class IsoluxWindow
     internal static void Show(List<RoomRef> rooms, RoomRef? selected, Dictionary<string, RoomLight> stored,
         Func<RoomRef, List<PhotometryAssignment>> assignments,
         Func<RoomRef, List<PhotometryAssignment>, double, double, double, IsoluxResult> calculate,
-        Action<IsoluxResult, List<LuxContour>, bool> export)
+        Action<IsoluxResult, List<LuxContour>, bool> export, Func<RoomRef?>? pickRoom)
     {
         var window = EomUi.Window("Точечный метод — карта и изолюксы", 1280, 900);
         var roomBox = new ComboBox { MinWidth = 440, ItemsSource = rooms.Select((r, i) => new { Text = $"{r.Source} / {r.Number} {r.Name}", Index = i }).ToList(), DisplayMemberPath = "Text" };
@@ -67,7 +67,7 @@ internal static class IsoluxWindow
             if (roomBox.SelectedIndex < 0) return;
             var room = rooms[roomBox.SelectedIndex];
             current = assignments(room); grid.ItemsSource = current;
-            var light = stored.GetValueOrDefault(room.Key) ?? new RoomLight();
+            var light = room.Stored(stored) ?? new RoomLight();
             height.Text = light.WorkPlaneM.ToString("0.###"); kz.Text = light.Maintenance.ToString("0.###");
         };
         foreach (var box in new[] { height, step, kz }) box.TextChanged += (_, _) => Invalidate();
@@ -80,7 +80,18 @@ internal static class IsoluxWindow
         color.Click += (_, _) => RefreshView(); isolines.Click += (_, _) => RefreshView();
         levels.LostFocus += (_, _) => RefreshView();
         var top = new StackPanel();
-        top.Children.Add(EomUi.Row("Помещение", roomBox));
+        bool pickRequested = false;
+        var pickButton = EomUi.Button("Выбрать помещение на плане", () =>
+        {
+            pickRequested = true;
+            window.Hide();
+        });
+        pickButton.IsEnabled = pickRoom != null;
+        if (pickRoom == null) pickButton.ToolTip = "Откройте план этажа, конструкций или потолка.";
+        var roomInput = new StackPanel { Orientation = Orientation.Horizontal };
+        roomInput.Children.Add(roomBox);
+        roomInput.Children.Add(pickButton);
+        top.Children.Add(EomUi.Row("Помещение", roomInput));
         var settings = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 6) };
         void Input(string title, FrameworkElement control)
         {
@@ -127,7 +138,8 @@ internal static class IsoluxWindow
             EomUi.Button("Сетка на план", () => { var r = Ready(); export(r, [], true); }),
             EomUi.Button("CSV…", () =>
             {
-                var r = Ready(); var dialog = new SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = "Освещённость.csv" };
+                var r = Ready(); var dialog = new SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = "Освещённость.csv",
+                    InitialDirectory = BotPlus.Shared.OutputPaths.DirectoryFor("ЭОМ") };
                 if (dialog.ShowDialog(window) != true) return;
                 var data = new StringBuilder("X_room_m;Y_room_m;Z_room_m;E_lux\r\n");
                 foreach (var p in r.Map.Points) data.AppendLine(FormattableString.Invariant($"{p.X:G17};{p.Y:G17};{r.PlaneZ:G17};{p.Lux:G17}"));
@@ -135,7 +147,8 @@ internal static class IsoluxWindow
             }),
             EomUi.Button("PNG…", () =>
             {
-                Ready(); Redraw(); var dialog = new SaveFileDialog { Filter = "PNG (*.png)|*.png", FileName = "Изолюксы.png" };
+                Ready(); Redraw(); var dialog = new SaveFileDialog { Filter = "PNG (*.png)|*.png", FileName = "Изолюксы.png",
+                    InitialDirectory = BotPlus.Shared.OutputPaths.DirectoryFor("ЭОМ") };
                 if (dialog.ShowDialog(window) != true) return;
                 mapView.UpdateLayout();
                 var bitmap = mapView.CaptureBitmap();
@@ -145,6 +158,17 @@ internal static class IsoluxWindow
             EomUi.Button("Закрыть", window.Close));
         EomUi.Layout(window, mapView, top, buttons);
         roomBox.SelectedIndex = selected == null ? 0 : rooms.IndexOf(selected);
-        window.ShowDialog();
+        do
+        {
+            pickRequested = false;
+            window.ShowDialog();
+            if (!pickRequested) break;
+            try
+            {
+                if (pickRoom?.Invoke() is { } picked)
+                    roomBox.SelectedIndex = rooms.IndexOf(picked);
+            }
+            catch (Exception error) { MessageBox.Show(error.Message, "BotPlus ЭОМ"); }
+        } while (pickRequested);
     }
 }

@@ -59,7 +59,24 @@ namespace BP.Revit.AI { public sealed class PluginApplication() : FakeModule("mc
 namespace Ac2Revit { public sealed class App() : FakeModule("ac2revit"); }
 namespace HeatLossViewer { public sealed class App() : FakeModule("ov"); }
 namespace BotPlus.Openings { public sealed class App() : FakeModule("openings"); }
-namespace BotPlus.Eom { public sealed class App() : FakeModule("eom"); }
+namespace BotPlus.Eom { public sealed class EquipmentApp() : FakeModule("ugo"); public sealed class App() : FakeModule("eom"); }
+namespace BotPlus.Hotkeys
+{
+    public sealed class App : Autodesk.Revit.UI.IExternalApplication
+    {
+        public Autodesk.Revit.UI.Result OnStartup(Autodesk.Revit.UI.UIControlledApplication app)
+        {
+            State.Calls.Add("start:hotkeys");
+            app.CreateRibbonPanel("BotPlus RT", "Горячие клавиши");
+            return Autodesk.Revit.UI.Result.Succeeded;
+        }
+        public Autodesk.Revit.UI.Result OnShutdown(Autodesk.Revit.UI.UIControlledApplication app)
+        {
+            State.Calls.Add("stop:hotkeys");
+            return Autodesk.Revit.UI.Result.Succeeded;
+        }
+    }
+}
 namespace BotPlus.RT { public sealed class SettingsCommand { } }
 namespace BotPlus.RT { public sealed class MatchTagCommand { } public sealed class CopyTagCommand { } }
 namespace BotPlus.RT { public sealed class CopyFromLinkCommand { } public sealed class CopyFromProjectCommand { } }
@@ -81,5 +98,22 @@ namespace BotPlus.RT
         internal void CapturePanels(Autodesk.Revit.UI.UIControlledApplication app, string? module = null) { }
         internal void Complete() { }
         public void Dispose() { }
+    }
+}
+namespace BotPlus.RT
+{
+    internal static class QuickSelection
+    {
+        public static void Attach(Autodesk.Revit.UI.UIControlledApplication app) {}
+        public static void Detach(Autodesk.Revit.UI.UIControlledApplication app) {}
+    }
+}
+namespace BotPlus.RT { public sealed class ParameterSumCommand { } }
+namespace BotPlus.RT
+{
+    internal static class ViewTabService
+    {
+        public static void Attach(Autodesk.Revit.UI.UIControlledApplication app) {}
+        public static void Detach(Autodesk.Revit.UI.UIControlledApplication app) {}
     }
 }

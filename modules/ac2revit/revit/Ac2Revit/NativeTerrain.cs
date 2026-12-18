@@ -5,6 +5,8 @@ namespace Ac2Revit;
 
 public static class NativeTerrain
 {
+    const double VertexMatchTolerance = 1e-6; // Revit internal feet.
+
     public static Toposolid Create(Document doc,Manifest manifest,ElementRecord record,Level level,Geometry geometry)
     {
         var payload=record.Payload;
@@ -13,7 +15,6 @@ public static class NativeTerrain
         foreach(var part in payload.GetProperty("parts").EnumerateArray())
         {
             var vertices=part.GetProperty("vertices").Read<List<Point>>().Select(geometry.Xyz).ToList();
-            var source=part.GetProperty("faces").Read<List<List<int>>>().Select(f=>f.Select(i=>vertices[i]).ToArray()).ToList();
             string surfaceGuid=part.S("surfaceGuid"),materialKey="surface:"+surfaceGuid;
             var material=index.GetValueOrDefault(materialKey) as Material;
             if(material==null)
@@ -59,7 +60,8 @@ public static class NativeTerrain
         {
             var terrain=(Toposolid)(number==0?first:index["mesh-part:"+record.SourceGuid+":"+number]);number++;
             var vertices=part.GetProperty("vertices").Read<List<Point>>().Select(geometry.Xyz).ToList();
-            var source=part.GetProperty("faces").Read<List<List<int>>>().Select(f=>f.Select(i=>vertices[i]).ToArray()).ToList();
+            var faces=part.GetProperty("faces").Read<List<List<int>>>();
+            var source=faces.Select(f=>f.Select(i=>vertices[i]).ToArray()).ToList();
             var joined=JoinGeometryUtils.GetJoinedElements(doc,terrain);
             if(joined.Count>0)
             {
@@ -80,18 +82,31 @@ public static class NativeTerrain
             {
                 using var transaction=new Transaction(doc,"Preserve source terrain breaklines");transaction.Start();
                 var editor=terrain.GetSlabShapeEditor();if(!editor.IsEnabled)editor.Enable();doc.Regenerate();
-                var points=editor.SlabShapeVertices.Cast<SlabShapeVertex>().ToList();
-                foreach(var triangle in source)for(int i=0;i<3;i++)
-                {
-                    var a=points.FirstOrDefault(v=>v.Position.DistanceTo(triangle[i])<1e-6);
-                    var b=points.FirstOrDefault(v=>v.Position.DistanceTo(triangle[(i+1)%3])<1e-6);
-                    if(a==null || b==null || a==b)continue;
-                    try{editor.AddSplitLine(a,b);}catch(Autodesk.Revit.Exceptions.ArgumentException){}
-                }
+                AddBreaklines(editor, vertices, faces);
                 doc.Regenerate();transaction.Commit();
                 try{TerrainSurface.Verify(source,TerrainSurface.Triangles(terrain));}
                 catch(InvalidDataException final){throw new InvalidDataException("Initial: "+initial.Message+"; after breaklines: "+final.Message);}
             }
+        }
+    }
+
+    static void AddBreaklines(SlabShapeEditor editor, List<XYZ> vertices, List<List<int>> faces)
+    {
+        static (double X, double Y, double Z) Key(XYZ p) =>
+            (Math.Round(p.X / VertexMatchTolerance), Math.Round(p.Y / VertexMatchTolerance), Math.Round(p.Z / VertexMatchTolerance));
+        var points = editor.SlabShapeVertices.Cast<SlabShapeVertex>().Select(v => (Vertex: v, Position: v.Position)).ToArray();
+        var byPosition = points.ToLookup(p => Key(p.Position));
+        var matches = vertices.Select(p =>
+            byPosition[Key(p)].FirstOrDefault(v => v.Position.DistanceTo(p) < VertexMatchTolerance).Vertex
+            ?? points.FirstOrDefault(v => v.Position.DistanceTo(p) < VertexMatchTolerance).Vertex).ToArray();
+        var added = new HashSet<(int, int)>();
+        foreach(var face in faces)for(int i=0;i<3;i++)
+        {
+            int start = face[i], end = face[(i+1)%3];
+            var a = matches[start];var b = matches[end];
+            var edge = (Math.Min(start,end),Math.Max(start,end));
+            if(a==null || b==null || a==b || added.Contains(edge))continue;
+            try{editor.AddSplitLine(a,b);added.Add(edge);}catch(Autodesk.Revit.Exceptions.ArgumentException){}
         }
     }
 }

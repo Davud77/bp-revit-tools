@@ -38,6 +38,12 @@ namespace HeatLossViewer
                 panel.AddItem(new PushButtonData("OVLibrary", "Библиотека", assemblyPath, typeof(OvLibraryCommand).FullName!) { ToolTip = "Материалы, типы конструкций и радиаторы из текущего проекта." });
             if (!panel.GetItems().Any(i => i.Name == "OVRadiators"))
                 panel.AddItem(new PushButtonData("OVRadiators", "Радиаторы", assemblyPath, typeof(OvRadiatorsCommand).FullName!) { ToolTip = "Открыть вкладку подбора радиаторов в библиотеке проекта." });
+            if (!panel.GetItems().Any(i => i.Name == "OVWarmFloor"))
+                panel.AddItem(new PushButtonData("OVWarmFloor", "Тёплый\nпол", assemblyPath, typeof(WarmFloorCommand).FullName!)
+                {
+                    AvailabilityClassName = typeof(WarmFloorAvailable).FullName!,
+                    ToolTip = "Создать редактируемый контур из труб и отводов по помещению или прямоугольной зоне на плане."
+                });
             var ios = application.GetRibbonPanels(tabName).FirstOrDefault(p => p.Name == "ИОС") ?? application.CreateRibbonPanel(tabName, "ИОС");
             AddMepTools(ios, assemblyPath);
             Mep.EngineeringUpdater.Register(application.ActiveAddInId);

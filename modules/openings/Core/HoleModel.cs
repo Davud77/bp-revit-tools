@@ -96,6 +96,7 @@ public sealed class Hole
         &&new[]{Role.Engineer,Role.Architect,Role.Structural}.All(r=>Approvals.Any(a=>a.Role==r));
     [JsonIgnore] public string Status=>Deleted?"Удалено":DeletionRequested?"На удаление":GeometryUnresolved?"Изменено в модели":Rejected?"Отказ":FullyApproved?"Согласовано":Approvals.Count>0?"Частично согласовано":"Не согласовано";
     [JsonIgnore] public double Bottom=>Geometry.Z-(Geometry.Orientation==HoleOrientation.Wall?Geometry.B:Geometry.Depth)/2;
+    [JsonIgnore] public string ShapeText=>Geometry.Shape==HoleShape.Round?"Круглое":"Прямоугольное";
     [JsonIgnore] public string Size=>Geometry.Shape==HoleShape.Round?$"Ø{Geometry.Diameter:0.#}":$"{Geometry.Width:0.#} × {Geometry.Height:0.#}";
     [JsonIgnore] public string OrientationText=>Geometry.Orientation==HoleOrientation.Wall?"Стена":"Перекрытие";
     [JsonIgnore] public string ApprovalText=>string.Join(", ",Approvals.OrderBy(a=>a.Role).Select(a=>Names.Role(a.Role)));

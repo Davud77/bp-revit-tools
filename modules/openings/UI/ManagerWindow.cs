@@ -12,7 +12,7 @@ using Orientation=System.Windows.Controls.Orientation;
 namespace BotPlus.Openings;
 
 internal sealed record RoleChoice(Role Value) { public override string ToString()=>Names.Role(Value); }
-internal sealed class ManagerWindow:Window
+internal sealed partial class ManagerWindow:Window
 {
     readonly HoleController controller;
     readonly DataGrid table=MakeTable(),history=MakeTable(),checks=MakeTable(),crossings=MakeTable(),candidates=MakeTable();
@@ -51,10 +51,19 @@ internal sealed class ManagerWindow:Window
         root.Children.Add(tabs);
         var registry=new DockPanel();var filter=new WrapPanel{Margin=new Thickness(0,0,0,8)};
         filter.Children.Add(Button("Обновить",()=>controller.Request((_,_)=>SetStatus("Реестр обновлён."))));filter.Children.Add(search);
-        state.ItemsSource=new[]{"Все статусы","Не согласовано","Частично согласовано","Согласовано","Отказ","На удаление","Изменено в модели"};state.SelectedIndex=0;filter.Children.Add(state);filter.Children.Add(showDeleted);filter.Children.Add(show3d);
+        state.ItemsSource=new[]{"Все статусы","Не согласовано","Частично согласовано","Согласовано","Отказ","На удаление","Изменено в модели"};state.SelectedIndex=0;filter.Children.Add(state);filter.Children.Add(filterButton);filterButton.Click+=(_,_)=>ChooseFilters();filter.Children.Add(showDeleted);filter.Children.Add(show3d);
         DockPanel.SetDock(filter,Dock.Top);registry.Children.Add(filter);
-        var menus=new Menu{Margin=new Thickness(0,0,0,8)};
-        MenuItem Group(string title){var item=new MenuItem{Header=title};menus.Items.Add(item);return item;}
+        var menus=new WrapPanel{Margin=new Thickness(0,0,0,6)};
+        MenuItem Group(string title)
+        {
+            var label=new TextBlock{Text=title+"   ▾",FontWeight=FontWeights.SemiBold,FontSize=13};
+            var item=new MenuItem{Header=label};
+            var menu=new Menu();menu.Items.Add(item);
+            var frame=new Border{Child=menu,BorderThickness=new Thickness(1,1,1,2),CornerRadius=new CornerRadius(3),Margin=new Thickness(0,0,7,3)};
+            frame.SetResourceReference(Border.BorderBrushProperty,"BP.Accent");
+            menu.SetResourceReference(Control.BackgroundProperty,"BP.Button");
+            menus.Children.Add(frame);return item;
+        }
         void Action(MenuItem menu,string title,Action action){var item=new MenuItem{Header=title};item.Click+=(_,_)=>action();menu.Items.Add(item);}
         var create=Group("Создать");Action(create,"По точке на стене / перекрытии…",()=>controller.Request((ui,r)=>controller.CreateManual(ui,r)));
         Action(create,"Копировать по точке",()=>WithSelected((ui,r,holes)=>controller.CopyPoint(ui,r,One(holes))));
@@ -83,8 +92,8 @@ internal sealed class ManagerWindow:Window
         bottom.Children.Add(Button("Выбрать в модели",()=>WithSelected((ui,_,holes)=>controller.ShowHole(ui,holes,show3d.IsChecked==true))));
         bottom.Children.Add(Button("Обновить цвета на виде",()=>controller.Request((ui,r)=>HoleStore.InTransaction(controller.Document,"Отверстия — цвета статусов",()=>HoleMarkers.Colour(controller.Document,ui.ActiveUIDocument.ActiveView,r.Holes,SelectedRole())))));
         DockPanel.SetDock(bottom,Dock.Bottom);registry.Children.Add(bottom);
-        AddColumns(table,("Марка","Mark"),("Раздел","Discipline"),("Задание","Assignment"),("Уровень","LevelName"),("Размер, мм","Size"),("Основа","OrientationText"),("Статус","Status"),("Согласования","ApprovalText"),("Вырез","CutStatus"),("Ревизия","Revision"),("Центр Z, мм","Geometry.Z"),("Низ, мм","Bottom"),("Шахта","ShaftText"));
-        registry.Children.Add(table);
+        AddColumns(table,("Марка","Mark"),("Раздел","Discipline"),("Задание","Assignment"),("Уровень","LevelName"),("Тип отверстия","ShapeText"),("Размер, мм","Size"),("Основа","OrientationText"),("Статус","Status"),("Согласования","ApprovalText"),("Вырез","CutStatus"),("Ревизия","Revision"),("Центр Z, мм","Geometry.Z"),("Низ, мм","Bottom"),("Шахта","ShaftText"));
+        ConfigureCells();registry.Children.Add(table);
         // Вкладка «Пересечения»: изучение и поиск коллизий, ничего не создаёт.
         var crossingPanel=new DockPanel();var crossingControls=new WrapPanel{Margin=new Thickness(0,0,0,8)};
         void Option(WrapPanel bar,string label,Control input){bar.Children.Add(Caption(label));input.Margin=new Thickness(0,3,8,3);bar.Children.Add(input);}
@@ -93,7 +102,7 @@ internal sealed class ManagerWindow:Window
         crossingControls.Children.Add(Button("Найти пересечения",()=>Search(crossingLinkPicker)));
         DockPanel.SetDock(crossingControls,Dock.Top);crossingPanel.Children.Add(crossingControls);
         var warningPanel=new Expander{Header="Замечания поиска",Content=crossingWarnings,IsExpanded=true,Margin=new Thickness(0,8,0,0)};DockPanel.SetDock(warningPanel,Dock.Bottom);crossingPanel.Children.Add(warningPanel);
-        AddColumns(crossings,("Тип","Kind"),("Состояние","State"),("Коммуникация","Communication"),("Основа","Host"),("Уровень","LevelName"),("Размер, мм","Size"),("Глубина, мм","Depth"),("X, мм","Geometry.X"),("Y, мм","Geometry.Y"),("Z, мм","Geometry.Z"));
+        AddColumns(crossings,("Тип","Kind"),("Состояние","State"),("Коммуникация","Communication"),("Основа","Host"),("Уровень","LevelName"),("Размер, мм","Size"),("Глубина, мм","Depth"),("Расчёт","Rule"),("X, мм","Geometry.X"),("Y, мм","Geometry.Y"),("Z, мм","Geometry.Z"));
         crossingPanel.Children.Add(crossings);crossingsTab=AddTab("Пересечения",crossingPanel);
         // Вкладка «Отверстия»: выбор модели АР, создание заданий из найденных пересечений и реестр.
         var holesPanel=new Grid();
@@ -103,19 +112,23 @@ internal sealed class ManagerWindow:Window
         createBar.Children.Add(Caption("Модель АР (стены)"));createBar.Children.Add(arLinkPicker);
         Option(createBar,"Раздел",crossingSection);
         createBar.Children.Add(Button("Найти пересечения",()=>Search(arLinkPicker)));
-        createBar.Children.Add(Button("Правила",()=>{var edited=RulesWindow.Edit(this,rules);if(edited==null)return;rules=edited;HoleSettings.Rules=edited;SetStatus("Правила сохранены. Повторите поиск пересечений: размеры пересчитаются по новым правилам.");}));
-        createBar.Children.Add(Button("Создать выбранные задания",()=>
+        createBar.Children.Add(Button("Правила",()=>{var edited=RulesWindow.Edit(this,rules);if(edited==null)return;HoleSettings.Rules=edited;rules=edited;scannedOptions=null;crossings.ItemsSource=null;candidates.ItemsSource=null;crossingWarnings.ItemsSource=null;SetStatus("Правила сохранены. Повторите поиск пересечений: размеры пересчитаются по новым правилам.");}));
+        createBar.Children.Add(Button("Трубы по СП…",()=>CreateSelection(true)));
+        createBar.Children.Add(Button("Создать выбранные задания",()=>CreateSelection(false)));
+        void CreateSelection(bool byTable)
         {
             var chosen=candidates.SelectedItems.OfType<CrossingCandidate>().Concat(candidates.SelectedItems.Count==0?crossings.SelectedItems.OfType<CrossingCandidate>():[]).ToList();string discipline=crossingSection.Text.Trim();
             if(scannedOptions==null||scannedOptions!=ReadCrossingOptions())throw new InvalidOperationException("Сначала обновите поиск на вкладке «Пересечения» с текущими параметрами.");
             var options=scannedOptions;var selection=scannedSelection;var order=scannedLinks;var architect=arLinkPicker.SelectedIds;
             if(chosen.Count==0)throw new InvalidOperationException("Выберите строки со статусом «Новое задание».");
+            PipeRow? row=null;bool swap=false;
+            if(byTable&&!ChoosePipeRow(chosen,options.Standards,out row,out swap))return;
             controller.Request((_,r)=>
             {
                 List<Hole> created;cancelRequested=false;cancelButton.IsEnabled=true;
                 try
                 {
-                    created=HoleCrossings.Create(controller.Document,r,options,selection,chosen,discipline,order,architect,Progress,()=>cancelRequested);
+                    created=HoleCrossings.Create(controller.Document,r,options,selection,chosen,discipline,order,architect,Progress,()=>cancelRequested,row,swap);
                     controller.Save(r,created,"Создать задания по пересечениям");
                 }
                 catch(OperationCanceledException){EndProgress();SetStatus("Создание отменено, задания не созданы.");return;}
@@ -129,7 +142,7 @@ internal sealed class ManagerWindow:Window
                 catch(OperationCanceledException){SetStatus($"Создано заданий: {created.Count}. Обновление списка отменено: повторите поиск.");}
                 finally{EndProgress();}
             });
-        }));
+        }
         var transferBar=new WrapPanel{Margin=new Thickness(0,0,0,6)};
         transferBar.Children.Add(Caption("Сводный файл"));transferBar.Children.Add(targetDocs);transferBar.Children.Add(transferApproved);
         transferBar.Children.Add(Button("Перенести в сводный файл",()=>
@@ -144,7 +157,7 @@ internal sealed class ManagerWindow:Window
         }));
         var top=new StackPanel();top.Children.Add(createBar);
         Grid.SetRow(top,0);holesPanel.Children.Add(top);
-        AddColumns(candidates,("Тип","Kind"),("Состояние","State"),("Коммуникация","Communication"),("Основа","Host"),("Уровень","LevelName"),("Размер, мм","Size"),("Глубина, мм","Depth"));
+        AddColumns(candidates,("Тип","Kind"),("Состояние","State"),("Коммуникация","Communication"),("Основа","Host"),("Уровень","LevelName"),("Размер, мм","Size"),("Глубина, мм","Depth"),("Расчёт","Rule"));
         Grid.SetRow(candidates,1);holesPanel.Children.Add(candidates);
         var splitter=new GridSplitter{Height=5,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(0,3,0,3)};Grid.SetRow(splitter,2);holesPanel.Children.Add(splitter);
         Grid.SetRow(registry,3);holesPanel.Children.Add(registry);holesTab=AddTab("Отверстия",holesPanel);
@@ -154,13 +167,18 @@ internal sealed class ManagerWindow:Window
         var checkPanel=new DockPanel();var checkButtons=new WrapPanel{Margin=new Thickness(0,0,0,10)};
         checkButtons.Children.Add(Button("Проверить расстояния…",()=>controller.Request((_,r)=>
         {var text=Ask("Минимальные расстояния X; Y; Z в мм","50;50;50");if(text==null)return;var v=text.Split(';').Select(Parse).ToArray();if(v.Length!=3)throw new InvalidOperationException("Введите три расстояния через точку с запятой.");checks.ItemsSource=HoleChecks.Spacing(r.Holes,new(v[0],v[1],v[2]));SetStatus("Проверка по габаритам завершена. Для повёрнутых отверстий уточните зазор в 3D.");})));
-        checkButtons.Children.Add(Button("Показать пару",()=>{if(checks.SelectedItem is HoleIssue issue){var keys=new[]{issue.First,issue.Second};controller.Request((ui,r)=>controller.ShowHole(ui,r.Holes.Where(h=>keys.Contains(h.Key)).ToList(),true));}}));
+        checkButtons.Children.Add(Button("Проверить ЖБ • СП 430",()=>controller.Request((_,r)=>
+        {
+            var issues=rules.Standards.ConcreteChecks(r.Holes);checks.ItemsSource=issues;
+            SetStatus($"По размеру отобрано: {issues.Count}. Материал основы и обрамление подтвердите с КР.");
+        })));
+        checkButtons.Children.Add(Button("Показать в 3D",()=>{if(checks.SelectedItem is HoleIssue issue){var keys=new[]{issue.First,issue.Second};controller.Request((ui,r)=>controller.ShowHole(ui,r.Holes.Where(h=>keys.Contains(h.Key)).ToList(),true));}}));
         checkButtons.Children.Add(Button("Экспорт CSV",()=>ExportCsv(checks)));DockPanel.SetDock(checkButtons,Dock.Top);checkPanel.Children.Add(checkButtons);
         AddColumns(checks,("Первое отверстие","First"),("Второе отверстие","Second"),("Уровень","Level"),("Результат","Message"));checkPanel.Children.Add(checks);AddTab("Проверки",checkPanel);
         var exchange=new StackPanel{Margin=new Thickness(16)};exchange.Children.Add(new TextBlock{Text="Обмен заданиями",FontSize=19});exchange.Children.Add(new TextBlock{Text="Из связи используется её фактическое преобразование координат. JSON передаёт внутренние координаты в миллиметрах.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,10,0,14)});
         exchange.Children.Add(links);exchange.Children.Add(approvedOnly);exchange.Children.Add(Button("Обновить из выбранной связи",()=>controller.Request((_,r)=>ImportLink(r))));
         exchange.Children.Add(Button("Импорт JSON…",()=>{var dialog=new OpenFileDialog{Filter="Задания отверстий|*.json"};if(dialog.ShowDialog(this)==true){string file=dialog.FileName;controller.Request((_,r)=>Import(r,HoleJson.Read<HolePackage>(File.ReadAllText(file))));}}));
-        exchange.Children.Add(Button("Экспорт исходного реестра JSON…",()=>{var dialog=new SaveFileDialog{Filter="Задания отверстий|*.json",FileName="Отверстия.json"};if(dialog.ShowDialog(this)==true){string file=dialog.FileName;controller.Request((_,r)=>{HoleController.RequireProject(r);File.WriteAllText(file,HoleJson.Write(HoleExchange.Export(r.Project!,r.Holes)));SetStatus("Задания экспортированы: "+file);});}}));exchange.Children.Add(new TextBlock{Text="Сводный файл",FontSize=15,Margin=new Thickness(0,18,0,4)});exchange.Children.Add(new TextBlock{Text="Тела отверстий строятся в этом файле и копируются в открытый сводный файл Revit. Повторный перенос заменяет прежние копии без дублей.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});exchange.Children.Add(transferBar);var exchangeTab=AddTab("Обмен",exchange);
+        exchange.Children.Add(Button("Экспорт исходного реестра JSON…",()=>{var dialog=new SaveFileDialog{Filter="Задания отверстий|*.json",FileName="Отверстия.json",InitialDirectory=OutputPaths.DirectoryFor("Отверстия")};if(dialog.ShowDialog(this)==true){string file=dialog.FileName;controller.Request((_,r)=>{HoleController.RequireProject(r);File.WriteAllText(file,HoleJson.Write(HoleExchange.Export(r.Project!,r.Holes)));SetStatus("Задания экспортированы: "+file);});}}));exchange.Children.Add(new TextBlock{Text="Сводный файл",FontSize=15,Margin=new Thickness(0,18,0,4)});exchange.Children.Add(new TextBlock{Text="Тела отверстий строятся в этом файле и копируются в открытый сводный файл Revit. Повторный перенос заменяет прежние копии без дублей.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});exchange.Children.Add(transferBar);var exchangeTab=AddTab("Обмен",exchange);
         var settings=new StackPanel{Margin=new Thickness(16)};settings.Children.Add(new TextBlock{Text="Настройки реестра",FontSize=19});settings.Children.Add(Button("Создать реестр и назначить себя первым администратором",()=>controller.Request((_,r)=>controller.Initialize(r))));
         settings.Children.Add(new TextBlock{Text="Пользователи: имя Windows=Инженер / Архитектор / Конструктор / Админ;",Margin=new Thickness(0,16,0,6)});settings.Children.Add(users);
         settings.Children.Add(Button("Прочитать список пользователей…",()=>{var dialog=new OpenFileDialog{Filter="Список пользователей|*.txt"};if(dialog.ShowDialog(this)==true)users.Text=File.ReadAllText(dialog.FileName);}));
@@ -172,7 +190,7 @@ internal sealed class ManagerWindow:Window
         crossings.PreviewMouseLeftButtonUp+=(_,e)=>GoTo(e);candidates.PreviewMouseLeftButtonUp+=(_,e)=>GoTo(e);
         foreach(var grid in new[]{crossings,candidates})grid.RowStyle=RowColours();
         search.TextChanged+=(_,_)=>Filter();state.SelectionChanged+=(_,_)=>Filter();showDeleted.Checked+=(_,_)=>Filter();showDeleted.Unchecked+=(_,_)=>Filter();
-        table.SelectionChanged+=(_,_)=>UpdateHistory();table.MouseDoubleClick+=(_,_)=>{if(table.SelectedItem is Hole)WithSelected((ui,_,holes)=>controller.ShowHole(ui,holes,show3d.IsChecked==true));};
+        table.SelectionChanged+=(_,_)=>UpdateHistory();table.MouseDoubleClick+=(_,e)=>{if(table.CurrentColumn is GeometryColumn||e.OriginalSource is not DependencyObject source||ItemsControl.ContainerFromElement(table,source) is not DataGridRow)return;if(table.SelectedItem is Hole)WithSelected((ui,_,holes)=>controller.ShowHole(ui,holes,show3d.IsChecked==true));};
         SetStatus("Создайте или откройте реестр. Изменения сохраняются в RVT при обычном сохранении проекта.");
     }
     void Search(LinkPicker picker)
@@ -202,7 +220,7 @@ internal sealed class ManagerWindow:Window
             node=node is Visual||node is System.Windows.Media.Media3D.Visual3D?VisualTreeHelper.GetParent(node):LogicalTreeHelper.GetParent(node);
         }
         if(cell?.DataContext is not CrossingCandidate candidate)return;
-        var mode=cell.Column.Header as string switch{"Коммуникация"=>CrossingTarget.Communication,"Основа"=>CrossingTarget.Host,_=>CrossingTarget.Both};
+        var mode=(cell.Column.Header as string) switch{"Коммуникация"=>CrossingTarget.Communication,"Основа"=>CrossingTarget.Host,_=>CrossingTarget.Both};
         controller.Request((ui,_)=>controller.ShowCrossing(ui,candidate,mode));
     }
     /// <summary>Строки, для которых тело отверстия уже создано, подкрашены; выделение остаётся заметным.</summary>
@@ -258,8 +276,19 @@ internal sealed class ManagerWindow:Window
     void Filter()
     {
         var selected=table.SelectedItems.OfType<Hole>().Select(h=>h.Key).ToHashSet();string text=search.Text.Trim();string selectedStatus=state.SelectedItem as string??"Все статусы";
-        table.ItemsSource=data.Holes.Where(h=>(showDeleted.IsChecked==true||!h.Deleted)&&(selectedStatus=="Все статусы"||h.Status==selectedStatus)
-            &&(text.Length==0||string.Join(" ",h.Mark,h.Discipline,h.Assignment,h.LevelName,h.Id,h.Status,h.Size).Contains(text,StringComparison.OrdinalIgnoreCase))).OrderBy(h=>h.LevelElevation).ThenBy(h=>h.Mark).ToList();
+        var order=table.Items.SortDescriptions.ToArray();
+        table.ItemsSource=data.Holes.Where(h=>MatchesFilters(h)&&(showDeleted.IsChecked==true||!h.Deleted)&&(selectedStatus=="Все статусы"||h.Status==selectedStatus)
+            &&(text.Length==0||string.Join(" ",h.Mark,h.Discipline,h.Assignment,h.LevelName,h.Id,h.Status,h.ShapeText,h.Size).Contains(text,StringComparison.OrdinalIgnoreCase))).OrderBy(h=>h.LevelElevation).ThenBy(h=>h.Mark).ToList();
+        if(order.Length>0)using(table.Items.DeferRefresh())
+        {
+            table.Items.SortDescriptions.Clear();
+            foreach(var sort in order)
+            {
+                table.Items.SortDescriptions.Add(sort);
+                var column=table.Columns.FirstOrDefault(c=>c.SortMemberPath==sort.PropertyName);
+                if(column!=null)column.SortDirection=sort.Direction;
+            }
+        }
         foreach(var h in table.Items.OfType<Hole>())if(selected.Contains(h.Key))table.SelectedItems.Add(h);UpdateHistory();
     }
     void UpdateHistory(){history.ItemsSource=table.SelectedItem is Hole h?h.History.Skip(h.HistoryStart).OrderByDescending(e=>e.Time).ToList():null;}
@@ -347,7 +376,7 @@ internal sealed class ManagerWindow:Window
     {var box=new TextBox{Text=value,Margin=new Thickness(12)};var window=new Window{Title=title,Width=470,Height=145,Owner=this,WindowStartupLocation=WindowStartupLocation.CenterOwner};BotPlusTheme.Apply(window);var panel=new DockPanel();window.Content=panel;var button=Button("Применить",()=>window.DialogResult=true);DockPanel.SetDock(button,Dock.Bottom);panel.Children.Add(button);panel.Children.Add(box);return window.ShowDialog()==true?box.Text:null;}
     void ExportCsv(DataGrid grid)
     {
-        var dialog=new SaveFileDialog{Filter="Таблица CSV|*.csv",FileName="Проверка отверстий.csv"};if(dialog.ShowDialog(this)!=true)return;
+        var dialog=new SaveFileDialog{Filter="Таблица CSV|*.csv",FileName="Проверка отверстий.csv",InitialDirectory=OutputPaths.DirectoryFor("Отверстия")};if(dialog.ShowDialog(this)!=true)return;
         static string Cell(string value)=>"\""+value.Replace("\"","\"\"")+"\"";
         var lines=new List<string>{"Первое;Второе;Уровень;Результат"};lines.AddRange(grid.Items.OfType<HoleIssue>().Select(i=>string.Join(";",new[]{i.First,i.Second,i.Level,i.Message}.Select(Cell))));File.WriteAllLines(dialog.FileName,lines,new System.Text.UTF8Encoding(true));SetStatus("Таблица CSV сохранена.");
     }

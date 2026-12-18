@@ -6,8 +6,9 @@ namespace Ac2Revit;
 public sealed class WallConnector(Document doc, ImportConfig config, Report report,RigidTransform transform,Action<string,int,int>? progress=null)
 {
     sealed record Item(string Guid, Wall Wall, Curve Curve,Curve Reference, BoundingBoxXYZ Box);
-    public void Run(IReadOnlyDictionary<string, Element> imported, IEnumerable<ElementRecord> records)
+    public void Run(IReadOnlyDictionary<string, Element> imported, Manifest manifest)
     {
+        var records=manifest.Elements;
         double tol = Geometry.Feet(config.WallJoinToleranceMeters);
         var recordList = records.ToList();var recordIndex=recordList.ToDictionary(r=>r.SourceGuid,StringComparer.OrdinalIgnoreCase);
         var sourceGeometry=new Geometry(doc,transform);
@@ -21,6 +22,10 @@ public sealed class WallConnector(Document doc, ImportConfig config, Report repo
         var sourceKnown = recordList.Where(r => r.Raw.ValueKind == System.Text.Json.JsonValueKind.Object &&
             r.Raw.TryGetProperty("relations",out var rel) && rel.TryGetProperty("wallConnections",out _)).Select(r=>r.SourceGuid).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var sourceNeighbors = recordList.ToDictionary(r=>r.SourceGuid,r=>r.WallConnections.Select(c=>c.TargetGuid).ToHashSet(StringComparer.OrdinalIgnoreCase),StringComparer.OrdinalIgnoreCase);
+        foreach(var record in recordList)
+            foreach(var edge in record.WallConnections)
+                if(sourceNeighbors.TryGetValue(edge.TargetGuid,out var neighbors))neighbors.Add(record.SourceGuid);
+        var confirmedEnds=new HashSet<(string Guid,int End,string Other)>();
         int unavailable = 0, ambiguous = 0;
         string Pair(string a, string b) => string.Compare(a, b, StringComparison.OrdinalIgnoreCase) < 0 ? a+"|"+b : b+"|"+a;
         bool SameHeight(Item a, Item b) => Math.Min(a.Box.Max.Z,b.Box.Max.Z)-Math.Max(a.Box.Min.Z,b.Box.Min.Z) > tol;
@@ -48,7 +53,11 @@ public sealed class WallConnector(Document doc, ImportConfig config, Report repo
         void EndIfTouch(Item a, Item b, int end, bool source,bool sourceAxis=false)
         {
             var p = a.Curve.GetEndPoint(end);
-            if (source ? InBox(p,b.Box)||InBox(a.Reference.GetEndPoint(end),b.Box) : sourceAxis?OnReference(a.Reference.GetEndPoint(end),b,true):OnReference(p,b)) endings.Add((a.Guid,end));
+            if (source ? InBox(p,b.Box)||InBox(a.Reference.GetEndPoint(end),b.Box) : sourceAxis?OnReference(a.Reference.GetEndPoint(end),b,true):OnReference(p,b))
+            {
+                endings.Add((a.Guid,end));
+                if(source||sourceAxis)confirmedEnds.Add((a.Guid,end,b.Guid));
+            }
         }
         foreach (var record in recordList.Where(r => r.Kind == "Wall"))
         {
@@ -156,6 +165,27 @@ public sealed class WallConnector(Document doc, ImportConfig config, Report repo
             progress?.Invoke("wallEndJoins",processed,plan.Length);
         }
         for(int start=0;start<plan.Length;start+=64)ApplyBatch(plan[start..Math.Min(start+64,plan.Length)]);
+        // Revit may try to connect an unrelated third wall. Keep that end
+        // disabled and try a pairwise cut only for an actual source overlap.
+        var rejectedEnds=report.WallJoins.Where(c=>c.Status is "rejected" or "blockedByRevit")
+            .Select(c=>(c.SourceGuid,c.End)).ToHashSet();
+        foreach(var (guid,end,other) in confirmedEnds.Where(x=>rejectedEnds.Contains((x.Guid,x.End))))
+        {
+            var first=walls[guid].Wall;var second=walls[other].Wall;
+            if(JoinGeometryUtils.AreElementsJoined(doc,first,second))continue;
+            var left=NativeGeometry.Solids(first);
+            try
+            {
+                var right=NativeGeometry.Solids(second);
+                try
+                {
+                    if(SlabWallJoin.Shares(left,right,false))
+                        cuts.Add(string.CompareOrdinal(guid,other)<0?(guid,other):(other,guid));
+                }
+                finally{foreach(var solid in right)solid.Dispose();}
+            }
+            finally{foreach(var solid in left)solid.Dispose();}
+        }
         var cutPlan=cuts.OrderBy(p=>p.A,StringComparer.Ordinal).ThenBy(p=>p.B,StringComparer.Ordinal).ToArray();int cutDone=0;
         foreach(var pair in cutPlan)
         {
@@ -181,7 +211,7 @@ public sealed class WallConnector(Document doc, ImportConfig config, Report repo
             progress?.Invoke("wallCrossings",++cutDone,cutPlan.Length);
         }
         report.Add("wall-topology","WallJoin","joined",$"Committed allowed ends: {enabled}; verified native joined ends: {verified}; rejected native proposals: {rejected}; ends blocked by Revit: {failedEnds}; source boolean joins: {joined}; unavailable hosts: {unavailable}; ambiguous axis overlaps skipped: {ambiguous}; walls with source topology: {sourceKnown.Count}. Fallback tolerance: {config.WallJoinToleranceMeters} m.");
-        try{SlabWallJoin.Run(doc,imported,tol,report,progress);}
+        try{SlabWallJoin.Run(doc,imported,tol,report,manifest,progress);}
         catch(Exception ex){if(!config.AllowPartial)throw;report.Add("slab-wall-joins","SlabWallJoin","skipped",ex.Message);}
     }
     sealed class JoinFailures(Report report,IReadOnlyDictionary<ElementId,string> ids) : IFailuresPreprocessor

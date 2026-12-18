@@ -20,10 +20,34 @@ class HatchMappingTests(unittest.TestCase):
 
     def run_plan(self):return prepare(self.manifest,self.source,self.target,self.rules)
 
+    def test_stage_maps_only_owned_material_guids(self):
+        self.manifest['materials'].append({'attributeId':{'guid':'not-in-stage'}})
+        self.target['materialScope']=['M']
+        rows,inventory=self.run_plan()
+        self.assertEqual([r['materialGuid'] for r in rows],['M'])
+        self.assertEqual(len(inventory),1)
+        self.target['materialScope']=[]
+        self.assertEqual(self.run_plan(),([],[]))
+
     def test_explicit_fill_and_active_pen_are_used(self):
         rows,inventory=self.run_plan();self.assertEqual(rows[0]['targetName'],'Concrete target')
         self.assertEqual(rows[0]['foregroundRgb'],[64,128,255]);self.assertEqual(rows[0]['sourceFillGuid'],'f')
         self.assertEqual(rows[0]['match'],'analogue');self.assertTrue(inventory[0]['usedInCompoundType'])
+
+    def test_preferred_source_vector_preserves_spacing_even_with_a_template_analogue(self):
+        fill = self.source['fills'][0]
+        fill.update(horizontalSpacing=0.0015, verticalSpacing=0.0015, angle=0, scaleWithPlan=False,
+                    lineItems=[dict(direction=0, frequency=1, offsetLine=0, offset=dict(x=0, y=0), lineLengths=[])])
+        policy = {'Concrete': {}}
+        rows, _ = prepare(self.manifest, self.source, self.target, self.rules, portable=policy)
+        self.assertEqual(rows[0]['match'], 'sourceVector')
+        self.assertAlmostEqual(rows[0]['targetGeometry']['grids'][0]['offset'] * 304.8, 1.5)
+        policy['Concrete']['preferSourceVector']=False
+        rows,_=prepare(self.manifest,self.source,self.target,self.rules,portable=policy)
+        self.assertEqual(rows[0]['match'],'analogue')
+        del fill['horizontalSpacing']
+        rows, _ = prepare(self.manifest, self.source, self.target, self.rules, portable=policy)
+        self.assertEqual(rows[0]['targetName'], 'Concrete target')
 
     def test_missing_used_mapping_does_not_fall_back(self):
         self.rules={}

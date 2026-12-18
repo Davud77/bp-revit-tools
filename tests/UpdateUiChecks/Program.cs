@@ -36,7 +36,12 @@ internal static class Program
     }
     static void CheckDownload()
     {
-        if (!Path.IsPathFullyQualified(UpdateSession.DownloadsFolder())) throw new Exception("Windows Downloads path was not resolved");
+        string outputRoot = BotPlus.Shared.OutputPaths.Root;
+        if (!Path.IsPathFullyQualified(outputRoot) || Path.GetFileName(outputRoot) != "BotPlus")
+            throw new Exception("BotPlus output root was not resolved in Windows Downloads");
+        if (BotPlus.Shared.OutputPaths.ProjectName(" . ") != "Проект" ||
+            BotPlus.Shared.OutputPaths.ProjectName("Дом: секция/1") != "Дом_ секция_1")
+            throw new Exception("Project titles must be safe as part of an output file name");
         byte[] bytes = "installer fixture"u8.ToArray();
         var release = UpdateSession.Latest! with { Size = bytes.Length, Sha256 = Convert.ToHexString(SHA256.HashData(bytes)) };
         UpdateSession.Latest = release;
@@ -99,7 +104,37 @@ internal static class Program
             var bitmap = new RenderTargetBitmap(520, 400, 96, 96, PixelFormats.Pbgra32);
             var back = new Border { Width = 520, Height = 400, Background = window.Background, Child = null }; back.Measure(new Size(520, 400)); back.Arrange(new Rect(0, 0, 520, 400)); bitmap.Render(back); bitmap.Render(content);
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-            using var stream = File.Create(Path.Combine(output, "settings-" + (dark ? "dark" : "light") + ".png")); encoder.Save(stream); window.Close();
+            using var stream = File.Create(Path.Combine(output, "settings-" + (dark ? "dark" : "light") + ".png")); encoder.Save(stream);
+            if (dark)
+            {
+                var tabs=((DockPanel)content).Children.OfType<TabControl>().Single();
+                tabs.SelectedIndex=2;
+                var page=(ViewTabSettings)((TabItem)tabs.Items[2]).Content;
+                var inner=page.Children.OfType<TabControl>().Single();
+                for(int i=0;i<2;i++)
+                {
+                    inner.SelectedIndex=i;
+                    void Layout()
+                    {
+                        content.Measure(new Size(710,790));content.Arrange(new Rect(0,0,710,790));content.UpdateLayout();
+                    }
+                    Layout();
+                    foreach(var checkbox in Descendants(inner).OfType<CheckBox>().ToList())
+                    {
+                        if (!checkbox.IsEnabled || checkbox.Content is "Сортировка по всплывающей подсказке" or "По названию документа" or "По типу вида" or "Заголовки документов")continue;
+                        checkbox.IsChecked=true;
+                        checkbox.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    }
+                    Layout();
+                    var shot=new RenderTargetBitmap(710,790,96,96,PixelFormats.Pbgra32);
+                    var background=new Border{Width=710,Height=790,Background=window.Background};
+                    background.Measure(new Size(710,790));background.Arrange(new Rect(0,0,710,790));
+                    shot.Render(background);shot.Render(content);
+                    var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(shot));
+                    using var file=File.Create(Path.Combine(output,"tabs-settings-"+i+".png"));png.Save(file);
+                }
+            }
+            window.Close();
         }
         BotPlus.Shared.BotPlusTheme.Override = null;
     }

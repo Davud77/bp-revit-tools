@@ -10,7 +10,7 @@ public static class ServiceCutsStage
         var report=new Report{ProjectId=project,Mode="serviceVoidPresentation"};
         var cuts=Storage.Index(doc,project).Values.OfType<FamilyInstance>().Where(e=>
         {
-            var tag=Storage.Read(e);return tag.HasValue && (tag.Value.Hash.StartsWith("opening-ifc:",StringComparison.Ordinal) || tag.Value.Key.StartsWith("beamcut:",StringComparison.Ordinal))
+            var tag=Storage.Read(e);return tag.HasValue && (tag.Value.Hash.StartsWith("opening-ifc:",StringComparison.Ordinal) || tag.Value.Key.StartsWith("beamcut:",StringComparison.Ordinal) || tag.Value.Key.StartsWith("wall-net-trim:",StringComparison.Ordinal))
                 && InstanceVoidCutUtils.IsVoidInstanceCuttingElement(e);
         }).ToList();
         using var t=new Transaction(doc,"Protect and hide owned service cuts");t.Start();NativeGeometry.Configure(t,report,"service-voids","ServiceVoid");

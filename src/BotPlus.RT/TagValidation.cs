@@ -81,6 +81,9 @@ public static class TagValidation
             var expected=TagOperations.Read(doc,owner,prototype);var reference=TagOperations.Single(actual);
             var delta=TagOperations.Shift(owner,expected.Anchor,TagOperations.Anchor(doc,reference));
             if(TagOperations.ViewDistance(owner,actual.TagHeadPosition,expected.Head+delta)>1e-6)throw new InvalidOperationException("Голова марки не повторяет эталон.");
+            if(owner is View3D && expected.End!=null &&
+                TagOperations.ViewDistance(owner,actual.GetLeaderEnd(reference),expected.End+delta)>1e-6)
+                throw new InvalidOperationException("Свободный конец выноски сместился относительно опоры на 3D-виде.");
             if(expected.Elbow!=null)
             {
                 if(!actual.HasLeaderElbow(reference)||TagOperations.ViewDistance(owner,actual.GetLeaderElbow(reference),expected.Elbow+delta)>1e-6
@@ -131,7 +134,7 @@ public static class TagValidation
             source3D=IndependentTag.Create(doc,tagType.Id,threeD.Id,new Reference(items[0]),true,TagOrientation.Horizontal,P(21.5,21));
             source3D.LeaderEndCondition=LeaderEndCondition.Free;
             source3D.TagHeadPosition=TagOperations.Anchor(doc,new Reference(items[0]))+threeD.RightDirection*Feet(1.5)+threeD.UpDirection*Feet(1)+threeD.ViewDirection*Feet(3);
-            doc.Regenerate();source3D.SetLeaderEnd(new Reference(items[0]),source.GetLeaderEnd(TagOperations.Single(source)));
+            doc.Regenerate();source3D.SetLeaderEnd(new Reference(items[0]),source.GetLeaderEnd(TagOperations.Single(source))+threeD.ViewDirection*Feet(12));
             source3D.SetLeaderElbow(new Reference(items[0]),source3D.TagHeadPosition-threeD.RightDirection*Feet(0.75));
             target3D=IndependentTag.Create(doc,tagType.Id,threeD.Id,new Reference(items[1]),false,TagOrientation.Horizontal,P(25,21));t.Commit();
         }
@@ -139,7 +142,7 @@ public static class TagValidation
         var copy3D=TagOperations.Run(doc,threeD,source3D,[items[3]],true);
         if(match3D.Applied!=1||copy3D.Applied!=1||match3D.Errors.Count!=0||copy3D.Errors.Count!=0)
             throw new InvalidOperationException("Марки на заблокированном 3D-виде: "+string.Join(";",match3D.Errors.Concat(copy3D.Errors)));
-        CheckEnd(target3D,items[1]);CheckEnd(FindTag(threeD,items[3]),items[3]);
+
         CheckLayout(threeD,source3D,target3D);CheckLayout(threeD,source3D,FindTag(threeD,items[3]));
         using(var t=new Transaction(doc,"Марки — проверка незаблокированного вида"))
         {

@@ -1,6 +1,9 @@
 <Solution>
   <Folder Name="/modules/" />
-  <Folder Name="/modules/ac2revit/" />
+  <Folder Name="/modules/ac2revit/">
+    <Project Path="modules/ac2revit/core/BotPlus.Ac2Revit.Core.csproj" />
+    <Project Path="modules/ac2revit/launcher/BotPlus.Launcher.csproj" />
+  </Folder>
   <Folder Name="/modules/ac2revit/revit/">
     <Project Path="modules/ac2revit/revit/Ac2Revit/Ac2Revit.csproj" />
   </Folder>
@@ -16,6 +19,9 @@
   </Folder>
   <Folder Name="/modules/openings/">
     <Project Path="modules/openings/BotPlus.Openings.csproj" />
+  </Folder>
+  <Folder Name="/modules/hotkeys/">
+    <Project Path="modules/hotkeys/BotPlus.Hotkeys.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/BotPlus.RT/BotPlus.RT.csproj" />

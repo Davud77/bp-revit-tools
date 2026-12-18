@@ -14,50 +14,63 @@ public sealed class App : IExternalApplication
         try{app.CreateRibbonTab(tab);}catch(Autodesk.Revit.Exceptions.ArgumentException){ /* Tab already exists. */ }
         var panel = app.CreateRibbonPanel(tab,"Ac2Revit");
         var assembly = Assembly.GetExecutingAssembly().Location;
-        PushButtonData Data(string id,string label,Type command,string icon,string tooltip,bool noDocument=false)
+        BotPlus.Shared.BotPlusTheme.HostDark=()=>UIThemeManager.CurrentTheme==UITheme.Dark;
+        PushButtonData Data(TransferAction item)
         {
-            var button=new PushButtonData(id,label,assembly,command.FullName){Image=RibbonIcons.Make(icon,16),LargeImage=RibbonIcons.Make(icon,32),ToolTip=tooltip};
-            if(noDocument)button.AvailabilityClassName=typeof(AlwaysAvailable).FullName;
+            var command=item.Id switch
+            {
+                "AcTransfer" => typeof(TransferCommand),
+                "AcExport" => typeof(ExportArchicadCommand),
+                "AcExchangeFolder" => typeof(ExchangeFolderCommand),
+                "AcContinueSession" => typeof(ContinueSessionCommand),
+                "AcBuildFrame" => typeof(BuildFrameCommand),
+                "AcEnrich" => typeof(EnrichCommand),
+                "AcBuildLatest" => typeof(BuildLatestCommand),
+                "AcPreview" => typeof(PreviewCommand),
+                "AcImport" => typeof(ImportCommand),
+                "AcStructureJoins" => typeof(StructureJoinCommand),
+                _ => throw new InvalidOperationException(item.Id)
+            };
+            var button=new PushButtonData(item.Id,item.Label,assembly,command.FullName)
+            {Image=RibbonIcons.Make(item.Icon,16),LargeImage=RibbonIcons.Make(item.Icon,32),ToolTip=item.Hint};
+            if(!item.NeedsDocument)button.AvailabilityClassName=typeof(AlwaysAvailable).FullName;
             return button;
         }
-        // Главная команда остаётся большой, остальные — компактными блоками по три.
-        panel.AddItem(Data("AcTransfer","Archicad\n→ Revit",typeof(TransferCommand),"transfer","Выгрузить открытый проект Archicad через Tapir и собрать его в Revit. JSON, IFC и отчёты сохраняются в папке обмена.",true));
+        var buttons=TransferAction.All.Select(Data).ToArray();
+        panel.AddItem(buttons[0]);
         panel.AddSeparator();
-        panel.AddStackedItems(
-            Data("AcExport","Экспорт Archicad",typeof(ExportArchicadCommand),"export","Экспортировать JSON, IFC или оба формата; выбрать категории. Работает без открытой модели Revit.",true),
-            Data("AcBuildLatest","Собрать экспорт",typeof(BuildLatestCommand),"build","Собрать последний успешно подготовленный экспорт. Неполные выгрузки не используются.",true),
-            Data("AcContinueSession","Продолжить сеанс",typeof(ContinueSessionCommand),"resume","Восстановить JSON из архива и продолжить подготовку. Готовый IFC используется повторно; отсутствующий экспортируется после проверки источника.",true));
+        panel.AddStackedItems(buttons[1],buttons[2],buttons[3]);
         panel.AddSeparator();
-        panel.AddStackedItems(
-            Data("AcPreview","Проверить JSON",typeof(PreviewCommand),"preview","Выбрать manifest.json или pipeline.json и проверить план импорта."),
-            Data("AcImport","Импорт JSON",typeof(ImportCommand),"import","Выбрать подготовленный JSON и выполнить импорт в открытый проект Revit."),
-            Data("AcExchangeFolder","Папка обмена",typeof(ExchangeFolderCommand),"folder","Открыть сеансы экспорта, промежуточные данные, модели и отчёты.",true));
+        panel.AddStackedItems(buttons[4],buttons[5],buttons[6]);
+        panel.AddSeparator();
+        panel.AddStackedItems(buttons[7],buttons[8],buttons[9]);
+        LauncherBridge.Start();
         RuntimeJobs.Start(app, assembly);
         app.ControlledApplication.DocumentSaved+=ImportJournal.Saved;app.ControlledApplication.DocumentSavedAs+=ImportJournal.SavedAs;
         return Result.Succeeded;
     }
-    public Result OnShutdown(UIControlledApplication app) { app.ControlledApplication.DocumentSaved-=ImportJournal.Saved;app.ControlledApplication.DocumentSavedAs-=ImportJournal.SavedAs;RuntimeJobs.Stop(app); return Result.Succeeded; }
+    public Result OnShutdown(UIControlledApplication app) { app.ControlledApplication.DocumentSaved-=ImportJournal.Saved;app.ControlledApplication.DocumentSavedAs-=ImportJournal.SavedAs;LauncherBridge.Stop();RuntimeJobs.Stop(app); return Result.Succeeded; }
 }
 [Transaction(TransactionMode.Manual)]
 public sealed class PreviewCommand : IExternalCommand
 {
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) => Command.Execute(data, ref message, true);
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) => Command.Execute(data.Application, ref message, true);
 }
 [Transaction(TransactionMode.Manual)]
 public sealed class ImportCommand : IExternalCommand
 {
-    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) => Command.Execute(data, ref message, false);
+    public Result Execute(ExternalCommandData data, ref string message, ElementSet elements) => Command.Execute(data.Application, ref message, false);
 }
 public static class Command
 {
-    public static Result Execute(ExternalCommandData data, ref string message, bool preview)
+    public static Result Execute(UIApplication ui, ref string message, bool preview)
     {
-        if (data.Application.ActiveUIDocument == null) { message = "Откройте проект Revit"; return Result.Failed; }
+        if (ui.ActiveUIDocument == null) { message = "Откройте проект Revit"; return Result.Failed; }
         var dialog = new OpenFileDialog { Filter = "Archicad manifest / pipeline JSON|*.json", Title = "Выберите manifest.json или pipeline.json" };
         if (dialog.ShowDialog() != true) return Result.Cancelled;
-        return RunPath(data.Application,dialog.FileName,ref message,preview);
+        return RunPath(ui,dialog.FileName,ref message,preview);
     }
-    public static Result RunPath(UIApplication ui,string path,ref string message,bool preview=false)
+    public static Result RunPath(UIApplication ui,string path,ref string message,bool preview=false,AssemblyMode mode=AssemblyMode.Full)
     {
         if(ui.ActiveUIDocument==null || ui.ActiveUIDocument.Document.IsFamilyDocument){message="Откройте проект Revit, не семейство.";return Result.Failed;}
         string folder = Path.GetDirectoryName(path)!;
@@ -66,7 +79,12 @@ public static class Command
         try
         {
             ImportSelection? selection=null;
-            if(!preview)
+            if(mode!=AssemblyMode.Full)
+            {
+                if(!PipelineRunner.IsPipeline(path))throw new InvalidDataException("Для поэтапной сборки выберите JSON + IFC.");
+                selection=ImportSelection.ForStage(mode,ImportSelection.KnownKinds);
+            }
+            else if(!preview)
             {
                 var choice=new ImportSelectionWindow(ui.MainWindowHandle,path);
                 if(choice.ShowDialog()!=true)return Result.Cancelled;
@@ -83,7 +101,10 @@ public static class Command
                 if(preview)Directory.CreateDirectory(output);
                 pipelineReport.Save(Path.Combine(output,"pipeline-report.json"));
 
-                ImportDone.Show(ImportDone.LogBeside(ui.ActiveUIDocument.Document.PathName),Path.Combine(output,"pipeline-report.json"));
+                ImportDone.Show(ImportDone.LogBeside(ui.ActiveUIDocument.Document.PathName),Path.Combine(output,"pipeline-report.json"),
+                    pipelineReport.Items.SingleOrDefault(i=>i.SourceKey=="evaluated-wall-coverage" && i.Kind=="EvaluatedWallGeometry"),
+                    pipelineReport.Items.LastOrDefault(i=>i.Kind=="HatchMapping" && i.SourceKey is "hatch-result" or "hatch-prepare"),
+                    pipelineReport.Items.FirstOrDefault(i=>i.SourceKey=="wallRoofAttach" && i.Status=="preserved"));
                 return Result.Succeeded;
             }
             var manifest = Manifest.Load(path);

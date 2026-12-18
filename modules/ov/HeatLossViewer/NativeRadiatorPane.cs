@@ -52,7 +52,8 @@ public sealed class NativeRadiatorPane : Grid, IDisposable
                         string name = Path.GetFileName(json.RootElement.GetProperty("name").GetString() ?? "export.json");
                         string text = json.RootElement.GetProperty("text").GetString() ?? "";
                         if (text.Length > 20_000_000 || !(name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("Недопустимый файл экспорта.");
-                        var dialog = new Microsoft.Win32.SaveFileDialog { FileName = name, Filter = name.EndsWith(".csv") ? "Таблица CSV|*.csv" : "Данные JSON|*.json" };
+                        var dialog = new Microsoft.Win32.SaveFileDialog { FileName = name, Filter = name.EndsWith(".csv") ? "Таблица CSV|*.csv" : "Данные JSON|*.json",
+                            InitialDirectory = BotPlus.Shared.OutputPaths.DirectoryFor("ОВ") };
                         if (dialog.ShowDialog() == true) File.WriteAllText(dialog.FileName, text, new System.Text.UTF8Encoding(name.EndsWith(".csv")));
                     }
                 }

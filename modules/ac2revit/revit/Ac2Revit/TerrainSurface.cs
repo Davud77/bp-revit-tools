@@ -5,6 +5,12 @@ namespace Ac2Revit;
 /// <summary>Compare piecewise planar height fields on the complete triangle overlay.</summary>
 public static class TerrainSurface
 {
+    readonly record struct TriangleBounds(XYZ[] Points, double MinX, double MaxX, double MinY, double MaxY)
+    {
+        public static TriangleBounds Of(XYZ[] points) => new(points, points.Min(p => p.X), points.Max(p => p.X),
+            points.Min(p => p.Y), points.Max(p => p.Y));
+    }
+
     public static double Area(IReadOnlyList<XYZ> p)=>p.Count<3?0:Math.Abs(p.Select((a,i)=>
         (a.X-p[0].X)*(p[(i+1)%p.Count].Y-p[0].Y)-(p[(i+1)%p.Count].X-p[0].X)*(a.Y-p[0].Y)).Sum())/2;
     static double Side(XYZ a,XYZ b,XYZ p)=>(b.X-a.X)*(p.Y-a.Y)-(b.Y-a.Y)*(p.X-a.X);
@@ -46,16 +52,23 @@ public static class TerrainSurface
     public static double Verify(List<XYZ[]> source,List<XYZ[]> target)
     {
         double area=source.Sum(Area),actual=target.Sum(Area),overlap=0,max=0;string worst="";
-        foreach(var a in source)foreach(var b in target)
+        var targets = target.Select(TriangleBounds.Of).OrderBy(b => b.MinX).ToArray();
+        foreach(var a in source)
         {
-            if(a.Max(p=>p.X)<b.Min(p=>p.X) || b.Max(p=>p.X)<a.Min(p=>p.X) || a.Max(p=>p.Y)<b.Min(p=>p.Y) || b.Max(p=>p.Y)<a.Min(p=>p.Y))continue;
-            var polygon=Clip(a,b);if(polygon.Count<3)continue;
-            double intersect=Area(polygon);if(intersect<1e-12)continue;
-            overlap+=intersect;
-            foreach(var p in polygon)
+            var bounds = TriangleBounds.Of(a);
+            foreach(var candidate in targets)
             {
-                double difference=Math.Abs(Z(a,p)-Z(b,p));
-                if(difference>max){max=difference;worst=$" XY {p.X:G12}/{p.Y:G12}, source Z={Z(a,p):G12}, native Z={Z(b,p):G12}, overlap area={intersect:G12}";}
+                if(candidate.MinX>bounds.MaxX)break;
+                if(candidate.MaxX<bounds.MinX || candidate.MinY>bounds.MaxY || candidate.MaxY<bounds.MinY)continue;
+                var b = candidate.Points;
+                var polygon=Clip(a,b);if(polygon.Count<3)continue;
+                double intersect=Area(polygon);if(intersect<1e-12)continue;
+                overlap+=intersect;
+                foreach(var p in polygon)
+                {
+                    double difference=Math.Abs(Z(a,p)-Z(b,p));
+                    if(difference>max){max=difference;worst=$" XY {p.X:G12}/{p.Y:G12}, source Z={Z(a,p):G12}, native Z={Z(b,p):G12}, overlap area={intersect:G12}";}
+                }
             }
         }
         var boundary=Boundary(source);var nativeBoundary=Boundary(target);

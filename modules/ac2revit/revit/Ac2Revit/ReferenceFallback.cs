@@ -39,55 +39,26 @@ public static class ReferenceFallback
                 var faces=record.GetProperty("faces").Read<List<List<int>>>();
                 var styles=IfcSurfaceStyles.Read(record,faces.Count);
                 var sides=wallSides!=null && wallSides.TryGetValue(key,out var wallSide)?wallSide.WithAxis(record,geometry):null;
-                if(points.Count<3 || faces.Count==0)throw new InvalidDataException("Empty reference mesh");
-                stage="buildFaces";int faceNumber=0;using var builder=new TessellatedShapeBuilder();builder.OpenConnectedFaceSet(false);
-                foreach(var indices in faces)
+                stage="verifyMesh";
+                ElementId FaceMaterial(int faceNumber,List<int> indices)
                 {
-                    if(indices.Count!=3 || indices.Any(i=>i<0||i>=points.Count))throw new InvalidDataException("Invalid triangle indices");
-                    var style=styles==null?-1:styles.Value.Faces[faceNumber++];
-                    var faceMaterial=style<0?ElementId.InvalidElementId:styleMaterials[styles!.Value.Styles[style]];
-                    if(sides!=null)faceMaterial=sides.For(indices.Select(i=>points[i]).ToList(),faceMaterial);
-                    using var face=new TessellatedFace(indices.Select(i=>points[i]).ToList(),faceMaterial);
-                    if(!builder.DoesFaceHaveEnoughLoopsAndVertices(face))throw new InvalidDataException("Revit rejected reference triangle");
-                    builder.AddFace(face);
+                    int style=styles==null?-1:styles.Value.Faces[faceNumber];
+                    var material=style<0?ElementId.InvalidElementId:styleMaterials[styles!.Value.Styles[style]];
+                    return sides==null?material:sides.For(indices.Select(i=>points[i]).ToList(),material);
                 }
-                stage="buildMesh";builder.CloseConnectedFaceSet();builder.Target=TessellatedShapeBuilderTarget.Mesh;builder.Fallback=TessellatedShapeBuilderFallback.Salvage;builder.Build();
-                var built=builder.GetBuildResult();
-                // This method transfers ownership and clears the result. It must
-                // be called once; repeating it throws an exception without text.
-                var objects=built.GetGeometricalObjects();
-                if(objects.Count==0 || built.HasInvalidData)throw new InvalidDataException("Invalid or empty tessellated result");
-                if(objects.Any(o=>o is not Mesh) || objects.OfType<Mesh>().Sum(m=>m.NumTriangles)!=faces.Count)
-                    throw new InvalidDataException("Revit changed the source triangle count");
-                // Bounds/count alone can miss moved or replaced faces. Compare
-                // all unoriented triangles as a multiset, at one micrometre.
-                double quantum=Geometry.Feet(0.000001);
-                string VertexKey(XYZ p)=>$"{Math.Round(p.X/quantum)},{Math.Round(p.Y/quantum)},{Math.Round(p.Z/quantum)}";
-                string TriangleKey(IEnumerable<XYZ> triangle)=>string.Join("|",triangle.Select(VertexKey).OrderBy(v=>v,StringComparer.Ordinal));
-                double vertexDeviation=0;
-                double searchCell=Geometry.Feet(0.001);
-                (long,long,long) Cell(XYZ p)=>((long)Math.Floor(p.X/searchCell),(long)Math.Floor(p.Y/searchCell),(long)Math.Floor(p.Z/searchCell));
-                var cells=points.GroupBy(Cell).ToDictionary(g=>g.Key,g=>g.ToList());
-                XYZ MatchVertex(XYZ value)
+                var low=new XYZ(points.Min(p=>p.X),points.Min(p=>p.Y),points.Min(p=>p.Z));
+                var high=new XYZ(points.Max(p=>p.X),points.Max(p=>p.Y),points.Max(p=>p.Z));
+                // Mesh coordinates are less precise than XYZ. For finely curved
+                // objects validate triangles near zero, then place by translation.
+                var offset=category==BuiltInCategory.OST_GenericModel ? (low+high)*0.5 : XYZ.Zero;
+                (IList<GeometryObject> Objects,double VertexDeviation) built;
+                try {built=BuildCheckedMesh(offset.IsZeroLength()?points:points.Select(p=>p-offset).ToList(),faces,FaceMaterial);}
+                catch(InvalidDataException) when(!offset.IsZeroLength())
                 {
-                    // Revit Mesh stores coordinates less precisely than XYZ.
-                    // Match the returned vertex to an actual source vertex, then
-                    // compare triangle topology. Never round or move the input.
-                    XYZ? nearest=null;double distance=double.PositiveInfinity;
-                    var cell=Cell(value);
-                    for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++)
-                        if(cells.TryGetValue((cell.Item1+x,cell.Item2+y,cell.Item3+z),out var neighbours))
-                            foreach(var point in neighbours){double delta=point.DistanceTo(value);if(delta<distance){distance=delta;nearest=point;}}
-                    if(nearest==null || distance>Geometry.Feet(0.001))throw new InvalidDataException("Revit mesh vertex moved by more than 1 mm");
-                    vertexDeviation=Math.Max(vertexDeviation,distance);return nearest;
+                    offset=XYZ.Zero;
+                    built=BuildCheckedMesh(points,faces,FaceMaterial);
                 }
-                var expectedTriangles=faces.GroupBy(f=>TriangleKey(f.Select(i=>points[i]))).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
-                var actualTriangles=new Dictionary<string,int>(StringComparer.Ordinal);
-                foreach(var mesh in objects.OfType<Mesh>())for(int i=0;i<mesh.NumTriangles;i++)
-                {var tri=mesh.get_Triangle(i);string tk=TriangleKey(Enumerable.Range(0,3).Select(j=>MatchVertex(tri.get_Vertex(j))));actualTriangles[tk]=actualTriangles.GetValueOrDefault(tk)+1;}
-                if(expectedTriangles.Count!=actualTriangles.Count || expectedTriangles.Any(k=>actualTriangles.GetValueOrDefault(k.Key)!=k.Value))
-                    throw new InvalidDataException("Revit changed the reference triangles beyond the 1 micrometre quantisation");
-                prepared.Add(new(key,record,objects,new XYZ(points.Min(p=>p.X),points.Min(p=>p.Y),points.Min(p=>p.Z)),new XYZ(points.Max(p=>p.X),points.Max(p=>p.Y),points.Max(p=>p.Z)),vertexDeviation));
+                prepared.Add(new(key,record,built.Objects,low,high,built.VertexDeviation,offset));
             }
             catch(Exception ex){report.Add(key,recordKind,"blocked",stage+": "+ex);progress?.Invoke(++done,records.Count);}
         }
@@ -101,8 +72,60 @@ public static class ReferenceFallback
         return report;
     }
 
+    internal static (IList<GeometryObject> Objects, double VertexDeviation) BuildCheckedMesh(
+        List<XYZ> points, List<List<int>> faces, Func<int,List<int>,ElementId> materialForFace)
+    {
+        if(points.Count<3 || faces.Count==0)throw new InvalidDataException("Empty reference mesh");
+        int faceNumber=0;using var builder=new TessellatedShapeBuilder();builder.OpenConnectedFaceSet(false);
+        foreach(var indices in faces)
+        {
+            if(indices.Count!=3 || indices.Any(i=>i<0||i>=points.Count))throw new InvalidDataException("Invalid triangle indices");
+            var faceMaterial=materialForFace(faceNumber++,indices);
+            using var face=new TessellatedFace(indices.Select(i=>points[i]).ToList(),faceMaterial);
+            if(!builder.DoesFaceHaveEnoughLoopsAndVertices(face))throw new InvalidDataException("Revit rejected reference triangle");
+            builder.AddFace(face);
+        }
+        builder.CloseConnectedFaceSet();builder.Target=TessellatedShapeBuilderTarget.Mesh;builder.Fallback=TessellatedShapeBuilderFallback.Salvage;builder.Build();
+        var built=builder.GetBuildResult();
+        // This method transfers ownership and clears the result. It must
+        // be called once; repeating it throws an exception without text.
+        var objects=built.GetGeometricalObjects();
+        if(objects.Count==0 || built.HasInvalidData)throw new InvalidDataException("Invalid or empty tessellated result");
+        if(objects.Any(o=>o is not Mesh) || objects.OfType<Mesh>().Sum(m=>m.NumTriangles)!=faces.Count)
+            throw new InvalidDataException("Revit changed the source triangle count");
+        // Bounds/count alone can miss moved or replaced faces. Compare
+        // all unoriented triangles as a multiset, at one micrometre.
+        double quantum=Geometry.Feet(0.000001);
+        string VertexKey(XYZ p)=>$"{Math.Round(p.X/quantum)},{Math.Round(p.Y/quantum)},{Math.Round(p.Z/quantum)}";
+        string TriangleKey(IEnumerable<XYZ> triangle)=>string.Join("|",triangle.Select(VertexKey).OrderBy(v=>v,StringComparer.Ordinal));
+        double vertexDeviation=0;
+        double searchCell=Geometry.Feet(0.001);
+        (long,long,long) Cell(XYZ p)=>((long)Math.Floor(p.X/searchCell),(long)Math.Floor(p.Y/searchCell),(long)Math.Floor(p.Z/searchCell));
+        var cells=points.GroupBy(Cell).ToDictionary(g=>g.Key,g=>g.ToList());
+        XYZ MatchVertex(XYZ value)
+        {
+            // Revit Mesh stores coordinates less precisely than XYZ.
+            // Match the returned vertex to an actual source vertex, then
+            // compare triangle topology. Never round or move the input.
+            XYZ? nearest=null;double distance=double.PositiveInfinity;
+            var cell=Cell(value);
+            for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++)
+                if(cells.TryGetValue((cell.Item1+x,cell.Item2+y,cell.Item3+z),out var neighbours))
+                    foreach(var point in neighbours){double delta=point.DistanceTo(value);if(delta<distance){distance=delta;nearest=point;}}
+            if(nearest==null || distance>Geometry.Feet(0.001))throw new InvalidDataException("Revit mesh vertex moved by more than 1 mm");
+            vertexDeviation=Math.Max(vertexDeviation,distance);return nearest;
+        }
+        var expectedTriangles=faces.GroupBy(f=>TriangleKey(f.Select(i=>points[i]))).ToDictionary(g=>g.Key,g=>g.Count(),StringComparer.Ordinal);
+        var actualTriangles=new Dictionary<string,int>(StringComparer.Ordinal);
+        foreach(var mesh in objects.OfType<Mesh>())for(int i=0;i<mesh.NumTriangles;i++)
+        {var tri=mesh.get_Triangle(i);string tk=TriangleKey(Enumerable.Range(0,3).Select(j=>MatchVertex(tri.get_Vertex(j))));actualTriangles[tk]=actualTriangles.GetValueOrDefault(tk)+1;}
+        if(expectedTriangles.Count!=actualTriangles.Count || expectedTriangles.Any(k=>actualTriangles.GetValueOrDefault(k.Key)!=k.Value))
+            throw new InvalidDataException("Revit changed the reference triangles beyond the 1 micrometre quantisation");
+        return (objects,vertexDeviation);
+    }
+
     public const int BatchSize=100;
-    sealed record Prepared(string Key,JsonElement Record,IList<GeometryObject> Objects,XYZ Low,XYZ High,double VertexDeviation);
+    sealed record Prepared(string Key,JsonElement Record,IList<GeometryObject> Objects,XYZ Low,XYZ High,double VertexDeviation,XYZ Offset);
 
     /// <summary>Creates the batch in one transaction. Elements failing the bounds check are removed and reported;
     /// false means the transaction rolled back (Revit error) and nothing of the batch was reported yet.</summary>
@@ -119,6 +142,7 @@ public static class ReferenceFallback
                 var record=item.Record;
                 var shape=DirectShape.CreateElement(doc,new ElementId(category));
                 shape.ApplicationId="Ac2Revit.IFC.ReferenceFallback";shape.ApplicationDataId=item.Key;shape.SetShape(item.Objects);
+                if(!item.Offset.IsZeroLength())ElementTransformUtils.MoveElement(doc,shape.Id,item.Offset);
                 shape.Name=SourceLabel.Format(record.S("mark",recordKind))+" — геометрия IFC";
                 shape.get_Parameter(BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS)?.Set("IFC geometry fallback; source "+item.Key+"; "+record.GetProperty("reason").GetString()+(uniqueMarks?"; Исходная марка: "+record.S("mark"):""));
                 if(record.TryGetProperty("mark",out var mark))SourceMark.Set(shape,mark.GetString());

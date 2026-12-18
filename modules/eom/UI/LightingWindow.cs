@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
+using Autodesk.Revit.DB;
 using Binding = System.Windows.Data.Binding;
 using ComboBox = System.Windows.Controls.ComboBox;
 using Grid = System.Windows.Controls.Grid;
@@ -98,6 +99,7 @@ internal sealed class LightRow : INotifyPropertyChanged
         : throw new InvalidOperationException($"«{name}»: введите число.");
 
     public string Source => Room.Source;
+    public string Level => Room.Room.Level?.Name ?? "—";
     public string Number => Room.Number;
     public string Name => Room.Name;
     public string Area => Geometry.AreaM2.ToString("0.00");
@@ -349,18 +351,19 @@ internal sealed class LightPanel
 /// </summary>
 internal static class LightingWindow
 {
-    internal sealed record Outcome(List<LightRow> Rows, List<LightRow> Place, bool Replace);
+    internal sealed record Outcome(List<LightRow> Place, IReadOnlyList<ElementId> Delete);
 
     /// <summary>Столбец таблицы помещений: правка в ячейке, протягивание за угол, выбор по двойному щелчку.</summary>
     sealed record Column(string Header, string Path, bool Edit = false, Func<RoomLight, RoomLight, RoomLight>? Fill = null, Action<LightRow>? Pick = null, bool Star = false);
 
-    internal static Outcome? Show(List<LightRow> rows, LightingContext ctx, HashSet<string> preselected)
+    internal static Outcome? Show(List<LightRow> rows, LightingContext ctx, HashSet<string> preselected, Action<RoomRef> showRoom,
+        Func<IReadOnlyList<RoomRef>, IReadOnlyList<ElementId>> existingLights)
     {
         var window = EomUi.Window("Расчёт по Ки", 1400, 780);
         bool dirty = false;
-        var filter = new TextBox { Width = 240, ToolTip = "Номер, название или источник помещения" };
+        var filter = new TextBox { Width = 240, ToolTip = "Этаж, номер, название или источник помещения" };
         var view = CollectionViewSource.GetDefaultView(rows);
-        view.Filter = o => filter.Text.Trim().Length == 0 || o is LightRow r && $"{r.Number} {r.Name} {r.Source}".Contains(filter.Text.Trim(), StringComparison.CurrentCultureIgnoreCase);
+        view.Filter = o => filter.Text.Trim().Length == 0 || o is LightRow r && $"{r.Level} {r.Number} {r.Name} {r.Source}".Contains(filter.Text.Trim(), StringComparison.CurrentCultureIgnoreCase);
         filter.TextChanged += (_, _) => view.Refresh();
 
         var grid = new DataGrid
@@ -390,7 +393,8 @@ internal static class LightingWindow
         };
         Column[] columns =
         [
-            new("Источник", nameof(LightRow.Source)), new("№", nameof(LightRow.Number)), new("Помещение", nameof(LightRow.Name), Star: true), new("S, м²", nameof(LightRow.Area)),
+            new("Источник", nameof(LightRow.Source)), new("Этаж", nameof(LightRow.Level)),
+            new("Помещение", nameof(LightRow.Name), Star: true), new("№", nameof(LightRow.Number)), new("S, м²", nameof(LightRow.Area)),
             new("Прототип", nameof(LightRow.Prototype), Fill: PrototypeFields,
                 Pick: row => { if (LightPanel.PickPrototype(window, ctx, row.Light.Prototype) is { } p) row.Update(l => l.From(p)); }),
             new("Eн, лк", nameof(LightRow.Lux), true, (s, d) => d with { Lux = s.Lux }),
@@ -413,10 +417,10 @@ internal static class LightingWindow
             };
             if (c.Pick != null) column.CellStyle = new Style(typeof(DataGridCell)) { Setters = { new Setter(FrameworkElement.ToolTipProperty, "Двойной щелчок — выбрать; потяните за уголок ячейки, чтобы скопировать вниз или вверх") } };
             else if (c.Fill != null) column.CellStyle = new Style(typeof(DataGridCell)) { Setters = { new Setter(FrameworkElement.ToolTipProperty, "Щёлкните и введите значение; потяните за уголок ячейки, чтобы скопировать вниз или вверх") } };
+            if (c.Path == nameof(LightRow.Name)) column.MinWidth = 140;
+            if (c.Path == nameof(LightRow.Prototype)) column.MaxWidth = 380;
             grid.Columns.Add(column); specs[column] = c;
         }
-        grid.Columns[2].MinWidth = 140;
-        grid.Columns[4].MaxWidth = 380;
 
         // Протягивание за угол текущей ячейки, как в Excel: значение источника копируется в строки диапазона.
         new FillHandle(grid, column => specs.TryGetValue(column, out var c) && c.Fill != null, (column, source, targets) =>
@@ -426,7 +430,24 @@ internal static class LightingWindow
             Edited();
         }).Attach();
 
-        grid.SelectionChanged += (_, _) => { panel.Refresh(); Totals(); };
+        RoomRef? roomToShow = null;
+        var showRoomButton = EomUi.Button("Показать помещение", () =>
+        {
+            if (Selected() is [var row])
+            {
+                if (!grid.CommitEdit(DataGridEditingUnit.Cell, true) || !grid.CommitEdit(DataGridEditingUnit.Row, true))
+                    throw new InvalidOperationException("Исправьте значение в таблице.");
+                roomToShow = row.Room;
+                window.Hide();
+            }
+        });
+        showRoomButton.IsEnabled = false;
+        grid.SelectionChanged += (_, _) =>
+        {
+            showRoomButton.IsEnabled = grid.SelectedItems.Count == 1;
+            panel.Refresh();
+            Totals();
+        };
 
         Outcome? result = null;
         void Place(List<LightRow> place)
@@ -434,21 +455,31 @@ internal static class LightingWindow
             place = place.Where(r => r.PlaceCount > 0).ToList();
             if (place.Count == 0) throw new InvalidOperationException("Выделите помещения с рассчитанным количеством светильников.");
             if (ctx.Fixtures.Count == 0) throw new InvalidOperationException("В проекте нет семейств осветительных приборов. Загрузите семейство через «База УГО».");
+            var existing = existingLights(place.Select(row => row.Room).ToArray());
+            string text = $"Будет расставлено светильников: {place.Sum(r => r.PlaceCount)} в помещениях: {place.Count}.";
+            bool delete = false;
+            if (existing.Count > 0)
+            {
+                var choice = EomUi.Window("Расстановка светильников", 575, 180);
+                choice.Owner = window;
+                choice.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+                choice.MinHeight = 0;
+                choice.SizeToContent = SizeToContent.Height;
+                choice.ResizeMode = ResizeMode.NoResize;
+                var cancel = EomUi.Button("Отмена", () => choice.Close());
+                cancel.IsCancel = true;
+                EomUi.Layout(choice, EomUi.Hint(text + $"\nВ выбранных помещениях найдено светильников: {existing.Count}."),
+                    bottom: EomUi.Buttons(
+                        EomUi.Button("Удалить существующие", () => { delete = true; choice.DialogResult = true; }),
+                        EomUi.Button("Сохранить существующие", () => choice.DialogResult = true, true), cancel));
+                if (choice.ShowDialog() != true) return;
+            }
+            else if (MessageBox.Show(window, text + "\n\nРасставить?", "BotPlus ЭОМ", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
+
             // У каждого светильника БД — своё семейство. Несвязанные связываются здесь же.
             foreach (var lum in place.Select(r => r.Result!.Luminaire).Distinct().ToList())
                 if (ctx.Linked(lum) == null && !ctx.Link(window, lum)) return;
-            var lines = place.GroupBy(r => r.Result!.Luminaire).Select(g => $"• {g.Key.Name}: {g.Sum(r => r.PlaceCount)} шт. → семейство «{ctx.Linked(g.Key)!.Family}», тип «{FixtureSync.TypeName(g.Key)}»");
-            string text = $"Будет расставлено светильников: {place.Sum(r => r.PlaceCount)} в помещениях: {place.Count}.\n\n{string.Join("\n", lines)}\n\nДанные светильника из БД (габариты, мощность, поток, наименование) будут записаны в тип семейства.";
-            bool replace = true;
-            if (place.Any(r => r.Light.Placed.Count > 0))
-            {
-                var answer = MessageBox.Show(window, text + "\n\nВ части помещений уже есть светильники, расставленные BotPlus. Удалить их перед новой расстановкой?\n\nДа — заменить, Нет — добавить к существующим, Отмена — не расставлять.",
-                    "BotPlus ЭОМ", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-                if (answer == MessageBoxResult.Cancel) return;
-                replace = answer == MessageBoxResult.Yes;
-            }
-            else if (MessageBox.Show(window, text + "\n\nРасставить?", "BotPlus ЭОМ", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-            result = new(rows, place, replace);
+            result = new(place, delete ? existing : []);
             window.DialogResult = true;
         }
         void OpenKi()
@@ -491,32 +522,43 @@ internal static class LightingWindow
         Grid.SetColumn(right, 2); body.Children.Add(right);
 
         var bottom = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var placeButton = EomUi.Button("Поместить в выделенные", () => Place(Selected()), true);
+        placeButton.ToolTip = "Расставить светильники сеткой в выделенных помещениях. Каждый светильник БД ставится своим семейством; свойства всех помещений сохраняются в модели.";
+        var saveButton = EomUi.Button("Сохранить", () => { result = new([], []); window.DialogResult = true; });
+        saveButton.ToolTip = "Записать светотехнические свойства помещений в модель без расстановки.";
         var actions = EomUi.Buttons(
-            EomUi.Button("Расчёт Ки…", OpenKi),
-            EomUi.Button("Поместить в выделенные", () => Place(Selected()), true),
-            EomUi.Button("Сохранить", () => { result = new(rows, [], false); window.DialogResult = true; }),
+            showRoomButton,
+            EomUi.Button("Расчёт Ки…", OpenKi), placeButton, saveButton,
             EomUi.Button("Закрыть", () => window.Close()));
         DockPanel.SetDock(actions, Dock.Right);
         bottom.Children.Add(actions); bottom.Children.Add(total);
-        ((Button)actions.Children[1]).ToolTip = "Расставить светильники сеткой в выделенных помещениях. Каждый светильник БД ставится своим семейством; свойства всех помещений сохраняются в модели.";
-        ((Button)actions.Children[2]).ToolTip = "Записать светотехнические свойства помещений в модель без расстановки.";
 
         window.Closing += (_, e) =>
         {
             if (window.DialogResult == true || !dirty) return;
             var answer = MessageBox.Show(window, "Сохранить светотехнические свойства помещений в модели?", "BotPlus ЭОМ", MessageBoxButton.YesNoCancel);
             if (answer == MessageBoxResult.Cancel) e.Cancel = true;
-            else if (answer == MessageBoxResult.Yes) result = new(rows, [], false);
+            else if (answer == MessageBoxResult.Yes) result = new([], []);
         };
         EomUi.Layout(window, body, top, bottom);
+        bool initialized = false;
         window.Loaded += (_, _) =>
         {
-            foreach (var r in rows.Where(r => preselected.Contains(r.Room.Key))) grid.SelectedItems.Add(r);
+            if (initialized) return;
+            initialized = true;
+            foreach (var r in rows.Where(r => r.Room.LinkId == null && preselected.Contains(r.Room.Key))) grid.SelectedItems.Add(r);
             if (grid.SelectedItems.Count == 0 && rows.Count > 0) grid.SelectedIndex = 0;
             if (grid.SelectedItem != null) grid.ScrollIntoView(grid.SelectedItem);
             panel.Refresh(); Totals();
         };
-        window.ShowDialog();
+        while (true)
+        {
+            roomToShow = null;
+            window.ShowDialog();
+            if (roomToShow == null) break;
+            try { showRoom(roomToShow); }
+            catch (Exception error) { MessageBox.Show(error.Message, "BotPlus ЭОМ"); }
+        }
         return result;
     }
 }

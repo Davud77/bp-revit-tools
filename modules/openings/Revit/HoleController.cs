@@ -27,7 +27,9 @@ internal sealed class HoleController:IExternalEventHandler
     internal void Close()=>Window.Close();
     internal void Request(Action<UIApplication,Registry> action)
     {
-        if(closed||pending!=null)return;pending=action;
+        if(closed)return;
+        if(pending!=null){Window.SetStatus("Предыдущее действие ещё выполняется. Повторите правку.");return;}
+        pending=action;
         if(external.Raise()!=ExternalEventRequest.Accepted){pending=null;Window.SetStatus("Revit занят. Повторите действие после завершения текущей команды.");}
     }
     public string GetName()=>"BotPlus — Менеджер отверстий";

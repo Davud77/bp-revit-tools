@@ -23,25 +23,56 @@ public sealed class MepConnectCommand : IExternalCommand
         var doc = ui.Document;
         while (true)
         {
-            var source = PickConnector(ui, "Укажите коннектор элемента, который нужно подтянуть. Esc — выход");
+            var source = PickConnector(ui, "Щёлкните по элементу возле конца, который нужно подтянуть. Esc — выход");
             if (source is null) break;
-            var target = PickConnector(ui, "Укажите коннектор, к которому нужно подключиться. Esc — выход", source.Owner.Id);
+            var target = PickConnector(ui, "Щёлкните по второму элементу возле нужного свободного конца. Esc — выход", source);
             if (target is null) break;
-            Mep.Run(doc, Title, () => Connect(doc, source, target), Title);
+            RunPair(doc, source, target);
         }
         return Result.Succeeded;
     }
 
-    static Connector? PickConnector(UIDocument ui, string prompt, ElementId? excluded = null)
+    static void RunPair(Document doc, Connector source, Connector target)
     {
-        var filter = new ElementFilter(e => e.Id != excluded && Mep.Ends(e).Any(c => !Mep.Connected(c)));
+        if (source.Owner is not FamilyInstance || source.Domain != Domain.DomainPiping ||
+            !Mep.Connectors(source.Owner).Any(Mep.Connected))
+        {
+            Mep.Run(doc, Title, () => Connect(doc, source, target), Title);
+            return;
+        }
+
+        // Revit can still resolve constraints during commit. Keep only this pair reversible.
+        using var group = new TransactionGroup(doc, "BotPlus: " + Title);
+        try
+        {
+            var branch = new PipeBranch(doc, source, target);
+            group.Start();
+            if (!Mep.Run(doc, Title, () => Connect(doc, source, target, branch), Title))
+            {
+                group.RollBack();
+                return;
+            }
+            branch.Verify(doc);
+            group.Assimilate();
+        }
+        catch (Exception error)
+        {
+            if (group.GetStatus() == TransactionStatus.Started) group.RollBack();
+            Mep.ShowError(Title, error);
+        }
+    }
+
+    static Connector? PickConnector(UIDocument ui, string prompt, Connector? source = null)
+    {
+        bool Available(Connector c) => (source == null || c.Domain == source.Domain) && !Mep.Connected(c);
+        var filter = new ElementFilter(e => e.Id != source?.Owner.Id && Mep.Ends(e).Any(Available));
         try
         {
             while (true)
             {
                 var hit = ui.Selection.PickObject(ObjectType.Element, filter, prompt);
                 var element = ui.Document.GetElement(hit.ElementId);
-                var free = Mep.Ends(element).Where(c => !Mep.Connected(c)).OrderBy(c => c.Id).ToList();
+                var free = Mep.Ends(element).Where(Available).OrderBy(c => c.Id).ToList();
                 if (free.Count == 1) return free[0];
                 if ((Mep.CursorOnView(ui) ?? hit.GlobalPoint) is { } point &&
                     Mep.Nearest(free, point, ui.ActiveView) is { } connector)
@@ -52,14 +83,15 @@ public sealed class MepConnectCommand : IExternalCommand
         catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return null; }
     }
 
-    static void Connect(Document doc, Connector cm, Connector cr)
+    static void Connect(Document doc, Connector cm, Connector cr, PipeBranch? branch = null)
     {
         var moving = cm.Owner;
         if (Mep.Locked(moving) is { } why) throw new InvalidOperationException($"Присоединяемый элемент {why}.");
         if (cm.Domain != cr.Domain) throw new InvalidOperationException("Коннекторы относятся к разным инженерным системам.");
         var existing = Mep.Connectors(moving).Where(Mep.Connected).ToList();
-        if (existing.Count > 0 && (moving is not Pipe || existing.Count != 1 || existing[0].ConnectorType != ConnectorType.End))
-            throw new InvalidOperationException("Первый элемент уже подключён к сети. Его перемещение нарушит существующие соединения.");
+        if (existing.Count > 0 && branch == null &&
+            (moving is not Pipe || existing.Count != 1 || existing[0].ConnectorType != ConnectorType.End))
+            throw new InvalidOperationException("Для этого элемента с существующими связями поддерживаются только трубопроводные семейства и трубы с одним подключённым концом.");
         // Joined directly, without unions or transitions; different sizes only on confirmation.
         if (!Mep.SameSize(cm, cr))
         {
@@ -68,17 +100,18 @@ public sealed class MepConnectCommand : IExternalCommand
         }
 
         var target = cr.CoordinateSystem;
-        if (existing.Count > 0)
+        if (existing.Count > 0 && moving is Pipe pipe)
         {
-            AlignConnectedPipe(doc, (Pipe)moving, cm, existing[0], cr, target);
+            AlignConnectedPipe(doc, pipe, cm, existing[0], cr, target);
             return;
         }
 
+        ICollection<ElementId> ids = branch?.MovingIds ?? new HashSet<ElementId> { moving.Id };
         int id = cm.Id;
         // 1. Directions opposite: connectors of a joint face each other.
         var turn = MepGeometry.Align(Mep.V(cm.CoordinateSystem.BasisZ), -Mep.V(target.BasisZ), Mep.V(target.BasisX));
         if (Math.Abs(turn.Angle) > MepGeometry.AngleTolerance)
-            ElementTransformUtils.RotateElement(doc, moving.Id, Line.CreateUnbound(cm.Origin, Mep.X(turn.Axis)), turn.Angle);
+            ElementTransformUtils.RotateElements(doc, ids, Line.CreateUnbound(cm.Origin, Mep.X(turn.Axis)), turn.Angle);
         doc.Regenerate();
         cm = Mep.Find(moving, id);
         // 2. Non-round sections: align width with width (either sense), so the joint needs no extra twist.
@@ -89,16 +122,17 @@ public sealed class MepConnectCommand : IExternalCommand
             {
                 double twist = options.OrderBy(o => Math.Abs(o.Angle)).First().Angle;
                 if (Math.Abs(twist) > MepGeometry.AngleTolerance)
-                    ElementTransformUtils.RotateElement(doc, moving.Id, Line.CreateUnbound(cm.Origin, target.BasisZ), twist);
+                    ElementTransformUtils.RotateElements(doc, ids, Line.CreateUnbound(cm.Origin, target.BasisZ), twist);
                 doc.Regenerate();
                 cm = Mep.Find(moving, id);
             }
         }
         // 3. Origins coincide.
         var shift = target.Origin - cm.Origin;
-        if (shift.GetLength() > 1e-9) ElementTransformUtils.MoveElement(doc, moving.Id, shift);
+        if (shift.GetLength() > 1e-9) ElementTransformUtils.MoveElements(doc, ids, shift);
         doc.Regenerate();
         JoinAtReference(doc, Mep.Find(moving, id), cr, target);
+        branch?.Verify(doc);
     }
 
     static void AlignConnectedPipe(Document doc, Pipe pipe, Connector source, Connector anchor, Connector reference, Transform target)
@@ -135,7 +169,7 @@ public sealed class MepConnectCommand : IExternalCommand
             throw new InvalidOperationException("Revit сдвинул опорный коннектор при выравнивании. Операция отменена.");
         if (source.Origin.DistanceTo(target.Origin) > PositionTolerance)
             throw new InvalidOperationException("Revit не совместил коннекторы при выравнивании. Операция отменена.");
-        source.ConnectTo(reference);
+        if (!source.IsConnectedTo(reference)) source.ConnectTo(reference);
         doc.Regenerate();
         if (!Mep.Find(owner, id).CoordinateSystem.AlmostEqual(target))
             throw new InvalidOperationException("Revit сдвинул опорный коннектор при соединении. Операция отменена.");

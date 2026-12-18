@@ -25,6 +25,7 @@ function Step([string]$name, [string]$directory, [scriptblock]$command) {
 & (Join-Path $PSScriptRoot 'check-workspace.ps1')
 Step 'Build' $root { & (Join-Path $root 'build.ps1') }
 Step 'Host lifecycle checks' $root { dotnet run --project tests\HostChecks\HostChecks.csproj -c Release }
+Step 'Russian hotkey checks' $root { dotnet run --project tests\HotkeyChecks\HotkeyChecks.csproj -c Release }
 Step 'MEP updater rules and system tools geometry' $root { dotnet run --project tests\MepChecks\MepChecks.csproj -c Release }
 Step 'Engineering updater startup lifecycle' $root { dotnet run --project tests\EngineeringStartupChecks\EngineeringStartupChecks.csproj -c Release }
 Step 'MEP updater window' $root { dotnet run --project tests\UpdaterUiChecks\UpdaterUiChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/Апдейтер') }
@@ -32,9 +33,11 @@ Step 'Schedule numbering policy' $root { dotnet run --project tests\ScheduleNumb
 Step 'Schedule numbering window' $root { dotnet run --project tests\ScheduleUiChecks\ScheduleUiChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/ScheduleNumbering') }
 Step 'View range policy and window' $root { dotnet run --project tests\ViewRangeChecks\ViewRangeChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/Виды') }
 Step 'Tag options strip' $root { dotnet run --project tests\TagUiChecks\TagUiChecks.csproj -c Release }
+Step 'View tabs' $root { dotnet run --project tests\ViewTabChecks\ViewTabChecks.csproj -c Release }
 Step 'GitHub update checks' $root { dotnet run --project tests\UpdateChecks\UpdateChecks.csproj -c Release }
 Step 'Update window states' $root { dotnet run --project tests\UpdateUiChecks\UpdateUiChecks.csproj -c Release -- (Join-Path $root 'Выходные данные\Проверки\Обновления') }
 Step 'Opening workflow and exchange checks' $root { dotnet run --project tests\OpeningChecks\OpeningChecks.csproj -c Release }
+Step 'Opening grid WPF checks' $root { dotnet run --project tests\OpeningGridChecks\OpeningGridChecks.csproj -c Release }
 Step 'EOM calculations and catalog' $root { dotnet run --project tests\EomChecks\EomChecks.csproj -c Release }
 Step 'EOM lighting map rendering' $root { dotnet run --project tests\IsoluxUiChecks\IsoluxUiChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/Изолюксы') }
 Step 'MCP approval settings' $root { dotnet run --project modules\codex-mcp\tests\ApprovalSettings.Tests\ApprovalSettings.Tests.csproj -c Release }

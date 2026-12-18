@@ -49,8 +49,14 @@ internal static class TagOperations
         // Keep the leader end in host coordinates, including rotation, reflection and depth.
         return element is FamilyInstance instance?linkTransform.Multiply(instance.GetTransform()):Transform.CreateTranslation(Anchor(doc,reference));
     }
-    internal static XYZ LeaderEnd(Document doc,TagStyle style,Reference target)
-        =>HostTransform(doc,target).OfPoint(style.HostTransform.Inverse.OfPoint(style.End!));
+    internal static XYZ LeaderEnd(Document doc,View view,TagStyle style,Reference target)
+    {
+        // Revit can place the free end on the annotation plane, far from the host.
+        // Rotating that depth with a fitting turns it into a visible displacement.
+        if(view is View3D)
+            return Anchor(doc,target)+Shift(view,style.Anchor,style.End!);
+        return HostTransform(doc,target).OfPoint(style.HostTransform.Inverse.OfPoint(style.End!));
+    }
     internal static void ValidateView(View view)
     {
         if(view.IsTemplate||view is ViewSheet)throw new InvalidOperationException("Откройте план, разрез, фасад или заблокированный ортогональный 3D-вид.");
@@ -69,7 +75,11 @@ internal static class TagOperations
             tag.HasLeader?tag.LeaderEndCondition:LeaderEndCondition.Attached,elbow,tag.HasLeader&&tag.LeaderEndCondition==LeaderEndCondition.Free?tag.GetLeaderEnd(reference):null);
     }
     internal static XYZ Shift(View view,XYZ from,XYZ to)
-    {var delta=to-from;return view.RightDirection*delta.DotProduct(view.RightDirection)+view.UpDirection*delta.DotProduct(view.UpDirection);}
+    {
+        var d=to-from;var r=view.RightDirection;var u=view.UpDirection;
+        var p=TagViewGeometry.Project((d.X,d.Y,d.Z),(r.X,r.Y,r.Z),(u.X,u.Y,u.Z));
+        return new XYZ(p.X,p.Y,p.Z);
+    }
     internal static double ViewDistance(View view,XYZ first,XYZ second)
     {
         var delta=first-second;var right=view.RightDirection;var up=view.UpDirection;
@@ -95,7 +105,7 @@ internal static class TagOperations
         {
             if(!tag.CanLeaderEndConditionBeAssigned(style.EndCondition))throw new InvalidOperationException("Эта марка не поддерживает изменение выноски.");
             tag.LeaderEndCondition=style.EndCondition;
-            if(style.End!=null)tag.SetLeaderEnd(reference,LeaderEnd(doc,style,reference));
+            if(style.End!=null)tag.SetLeaderEnd(reference,LeaderEnd(doc,view,style,reference));
             if(style.Elbow!=null)tag.SetLeaderElbow(reference,style.Elbow+shift);
             else if(tag.HasLeaderElbow(reference))tag.SetLeaderElbow(reference,style.Head+shift);
         }
@@ -108,7 +118,7 @@ internal static class TagOperations
             throw new InvalidOperationException("Revit изменил точку перетаскивания / перегиб выноски; операция отменена.");
         if(style.Leader&&style.Elbow==null&&tag.HasLeaderElbow(reference))
             throw new InvalidOperationException("Revit добавил перегиб прямой выноски; операция отменена.");
-        if(style.Leader&&style.End!=null&&ViewDistance(view,tag.GetLeaderEnd(reference),LeaderEnd(doc,style,reference))>1e-6)
+        if(style.Leader&&style.End!=null&&ViewDistance(view,tag.GetLeaderEnd(reference),view is View3D?style.End+shift:LeaderEnd(doc,view,style,reference))>1e-6)
             throw new InvalidOperationException("Revit изменил конец выноски в плоскости вида; операция отменена.");
     }
     static void Audit3D(View view,TagStyle style,IndependentTag tag,Reference reference,XYZ shift,Document doc)
@@ -123,7 +133,7 @@ internal static class TagOperations
                 time=DateTimeOffset.Now,viewId=view.Id.Value,tagId=tag.Id.Value,
                 head=Delta(tag.TagHeadPosition,style.Head+shift),
                 elbow=style.Leader&&style.Elbow!=null&&tag.HasLeaderElbow(reference)?Delta(tag.GetLeaderElbow(reference),style.Elbow+shift):null,
-                end=style.Leader&&style.End!=null?Delta(tag.GetLeaderEnd(reference),LeaderEnd(doc,style,reference)):null
+                end=style.Leader&&style.End!=null?Delta(tag.GetLeaderEnd(reference),view is View3D?style.End+shift:LeaderEnd(doc,view,style,reference)):null
             })+Environment.NewLine);
         }
         catch(Exception error){System.Diagnostics.Trace.WriteLine(error);}

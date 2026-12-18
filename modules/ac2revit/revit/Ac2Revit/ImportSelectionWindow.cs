@@ -8,13 +8,7 @@ namespace Ac2Revit;
 
 internal sealed class ImportSelectionWindow:Window
 {
-    public static string Label(string kind)=>kind switch
-    {
-        "Dimension"=>"Нативные размеры","Grid"=>"Оси","Wall"=>"Стены","Slab"=>"Перекрытия","Column"=>"Колонны","Beam"=>"Балки и ригели",
-        "Door"=>"Двери","Window"=>"Окна","Opening"=>"Самостоятельные проёмы","Zone"=>"Помещения",
-        "Roof"=>"Крыши","Mesh"=>"Рельеф","Morph"=>"Morph","Stair"=>"Лестницы","Railing"=>"Ограждения",
-        "CurtainWall"=>"Навесные стены","Object"=>"Объекты","Shell"=>"Оболочки","Skylight"=>"Световые люки","Lamp"=>"Светильники",_=>kind
-    };
+    public static string Label(string kind)=>ImportSelection.Label(kind);
     readonly Dictionary<string,CheckBox> boxes=[];
     readonly TextBlock dependencies=new(){TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,12,0,12)};
     readonly Button run=new(){Content="Начать импорт",Padding=new Thickness(18,7,18,7),IsDefault=true};

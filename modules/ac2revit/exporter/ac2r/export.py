@@ -5,12 +5,23 @@ from pathlib import Path
 import sys
 import uuid
 
-from .client import TapirClient, ApiError, chunks, aligned
+from .client import TapirClient, ApiError, chunks, aligned, read_batches
 from .normalize import normalize, guid
 from .zone_constraints import capture as capture_zone_constraints
 from .mesh_capture import capture as capture_mesh_geometry
 from .dimension_capture import capture as capture_dimensions
 from .jsonio import write_json, archive_reference
+
+
+def optional_reader(api, snapshot):
+    def optional(name, params=None, tapir=True):
+        try:
+            return api.call(name, params, tapir=tapir)
+        except ApiError as exc:
+            snapshot['warnings'].append(str(exc))
+            print('WARNING', exc, flush=True)
+            return {}
+    return optional
 
 
 def export(args):
@@ -20,13 +31,9 @@ def export(args):
     snapshot = {'product': api.call('GetProductInfo', tapir=False),
                 'tapir': api.call('GetAddOnVersion'), 'project': api.call('GetProjectInfo'),
                 'stories': api.call('GetStories'), 'elements': [], 'attributes': {}, 'warnings': []}
-    def optional(name, params=None, tapir=True):
-        try:
-            return api.call(name, params, tapir=tapir)
-        except ApiError as exc:
-            snapshot['warnings'].append(str(exc))
-            print('WARNING', exc, flush=True)
-            return {}
+    if getattr(args, 'layer_scope', None):
+        snapshot['layerCombination'] = args.layer_scope
+    optional = optional_reader(api, snapshot)
 
     snapshot['geolocation'] = optional('GetGeoLocation')
     # Project display units; Tapir builds without the command leave them empty and Revit keeps its template units.
@@ -38,12 +45,27 @@ def export(args):
             {'classificationSystemId': s['classificationSystemId']}, tapir=False)
         for s in snapshot['classificationSystems'].get('classificationSystems', [])}
     snapshot['elementInventory'] = api.call('GetAllElements')['elements']
+    requested = getattr(args,'selected_kinds',None)
+    if requested:
+        capture = set(requested)
+        if args.mode=='combined':
+            if not capture.intersection({'Wall','Column'}):
+                capture.add('Wall')
+            if capture.intersection({'Door','Window','Opening'}):
+                capture.add('Wall')
+            if capture-set(requested):
+                print('Служебные опоры для координат и проёмов:', sorted(capture-set(requested)), flush=True)
+        snapshot['captureKinds'] = sorted(capture)
+    if not getattr(args,'zone_relations',True):
+        snapshot['skipZoneRelations'] = True
     if args.include_2d:
         ids = snapshot['elementInventory']
     else:
         ids = []
         for kind in ('Wall', 'Slab', 'Door', 'Window', 'Zone', 'Column', 'Beam', 'Object', 'Lamp',
                      'Roof', 'Shell', 'Mesh', 'Morph', 'Stair', 'Railing', 'CurtainWall', 'Skylight', 'Opening'):
+            if requested and kind not in capture:
+                continue
             rows = optional('GetElementsByType', {'elementType': kind}, tapir=False).get('elements', [])
             ids.extend(rows)
             print('Inventory:', kind, len(rows), flush=True)
@@ -51,16 +73,30 @@ def export(args):
     ids = list({guid(e['elementId']): e for e in ids}.values())
     if args.limit:
         ids = ids[:args.limit]
+    if snapshot.get('layerCombination') and getattr(args, 'fast_layers', True):
+        from .layer_scope import partition_layers
+        snapshot['fastLayers'] = True
+        ids, hidden = partition_layers(api, ids, snapshot['layerCombination'])
+        print('На видимых слоях:', len(ids), 'скрыто:', len(hidden), flush=True)
+        # IFC parts may be nested under visible owners. Retain exact exclusion keys only.
+        excluded = snapshot['layerExcludedIdentities'] = []
+        if getattr(args, 'mode', 'combined') == 'combined':
+            for batch in chunks(hidden, 500):
+                result = api.call('GetIFCIdsOfElements', {'elements': batch})
+                for item, value in aligned(result, 'elementIFCIds', batch):
+                    excluded.append(dict(sourceGuid=guid(item['elementId']), raw=dict(ifcIdentifiers=value)))
     print('Reading elements:', len(ids), flush=True)
     fields = ['type', 'id', 'floorIndex', 'layerIndex', 'drawIndex', 'hotlinkId', 'details']
     for i, batch in enumerate(chunks(ids, args.batch)):
         response = api.call('GetDetailsOfElements', {'elements': batch, 'fields': fields})
         for elem_id, details in aligned(response, 'detailsOfElements', batch):
+            if snapshot.get('fastLayers') and details.get('layerIndex') not in snapshot['layerCombination']['visibleLayerIndices']:
+                raise ValueError('Слой элемента изменился во время экспорта. Повторите чтение.')
             snapshot['elements'].append(dict(details, sourceGuid=guid(elem_id['elementId'])))
         if i % 10 == 0:
             print('Details:', min((i+1)*args.batch, len(ids)), '/', len(ids), flush=True)
 
-    if not args.limit:
+    if not args.limit and (not requested or 'Dimension' in capture or 'Grid' in capture):
         print('Linear dimensions:', capture_dimensions(api, snapshot, args.batch), flush=True)
     for kind, command, result_key in [('Composite', 'GetComposites', 'composites'),
                                       ('BuildingMaterial', 'GetBuildingMaterials', 'buildingMaterials'),
@@ -82,12 +118,43 @@ def export(args):
     except (ApiError, KeyError, TypeError, ValueError) as exc:
         snapshot['warnings'].append('Zone vertical constraints unavailable: '+str(exc))
     capture_mesh_geometry(api, snapshot, target, args.batch)
+    capture_mesh_geometry(api, snapshot, target, min(args.batch, 64), kind='Wall')
     # Make a usable geometry checkpoint even if an expensive calculated property times out.
     write_json(target/'snapshot.json', snapshot)
     write_json(target/'manifest.json', normalize(snapshot, args.project_id))
     write_json(target/'export-report.json', {'complete': False, 'message': 'Geometry checkpoint; metadata export in progress',
         'properties': args.properties, 'propertyScope': args.property_scope, 'gdl': args.gdl, 'ifc': args.ifc,
         'include2D': args.include_2d})
+    finish_metadata(api, snapshot, ids, args)
+
+
+def resume_metadata(source, project_id, port, report):
+    """Called only after a fresh source verification, before the first IFC export."""
+    from .relations import restore_relations
+    from .recover import COMMANDS, read
+    snapshot = read(source/'snapshot.json')
+    if report.get('include2D'):
+        raise ValueError('Продолжение доступно для сеансов экспорта из Revit.')
+    by_id = {e['sourceGuid']: e for e in snapshot['elements']}
+    if len(by_id) != len(snapshot['elements']):
+        raise ValueError('Повторяющийся GUID в снимке.')
+    # Linear dimensions are appended separately after the physical inventory.
+    ids = [dict(elementId=dict(guid=k)) for k, e in by_id.items() if e.get('type') != 'Dimension']
+    for e in by_id.values():
+        for key in ('ifcIdentifiers','relations','classifications','ifc','propertyBatches','gdlReference'):
+            e.pop(key, None)
+    restore_relations(source/'raw', by_id)
+    cache_commands = (set(COMMANDS) | {'GetAllPropertyIdsOfElements'}) - {'GetRelationsOfElements'}
+    api = TapirClient(port, source/'raw', timeout=180, resume=True, cache_commands=cache_commands)
+    args = argparse.Namespace(output=source, project_id=project_id, batch=100, metadata_batch=100,
+        property_batch=100, include_2d=False, properties=report.get('properties', False),
+        property_scope=report.get('propertyScope', 'custom'), gdl=report.get('gdl', False), ifc=report.get('ifc', False))
+    finish_metadata(api, snapshot, ids, args)
+
+
+def finish_metadata(api, snapshot, ids, args):
+    target = Path(args.output)
+    optional = optional_reader(api, snapshot)
     prop_defs = {guid(p['propertyId']): p for p in snapshot['propertyDefinitions'].get('properties', []) if 'propertyId' in p}
     systems = [{'classificationSystemId': s['classificationSystemId']} for s in snapshot['classificationSystems'].get('classificationSystems', []) if 'classificationSystemId' in s]
     by_id = {e['sourceGuid']: e for e in snapshot['elements']}
@@ -99,24 +166,12 @@ def export(args):
             for elem_id, identifiers in aligned(response, 'elementIFCIds', batch):
                 by_id[guid(elem_id['elementId'])]['ifcIdentifiers'] = identifiers
     print('IFC identifiers:', len(ids), flush=True)
-    wall_ids = [i for i in ids if by_id[guid(i['elementId'])].get('type') == 'Wall']
-    for batch in chunks(wall_ids, args.batch):
-        response = optional('GetRelationsOfElements', {'elements': batch, 'otherElementType': 'Wall'})
-        if response:
-            for elem_id, relation in aligned(response, 'relations', batch):
-                by_id[guid(elem_id['elementId'])]['relations'] = relation
-    # Zones expose actual source boundary owners and wall-part intervals. These
-    # are essential evidence when a Revit room is split by a different wall.
-    # Omitting otherElementType requests all supported relation types; a Wall
-    # filter here would lose columns, beams and curtain-wall boundaries.
-    related_ids = [i for i in ids if by_id[guid(i['elementId'])].get('type') in
-                   ('Zone', 'Beam', 'Door', 'Window', 'Roof', 'Shell', 'Skylight')]
-    for batch in chunks(related_ids, args.batch):
-        response = optional('GetRelationsOfElements', {'elements': batch})
-        if response:
-            for elem_id, relation in aligned(response, 'relations', batch):
-                by_id[guid(elem_id['elementId'])]['relations'] = relation
-    print('Source relations:', len(wall_ids), 'walls;', len(related_ids), 'spatial/hosted/structural elements', flush=True)
+    from .relations import capture_relations
+    related = ids
+    if snapshot.get('skipZoneRelations'):
+        related = [item for item in ids if by_id[guid(item['elementId'])].get('type')!='Zone']
+        print('Подробные связи помещений отключены. Геометрия и высоты помещений сохраняются.',flush=True)
+    capture_relations(api, related, by_id, args.batch, snapshot['warnings'])
     for i, batch in enumerate(chunks(ids, args.metadata_batch)):
         if args.properties:
             available = optional('GetAllPropertyIdsOfElements', {'elements': batch}, tapir=False)
@@ -149,8 +204,10 @@ def export(args):
             print('Metadata:', min((i+1)*args.metadata_batch, len(ids)), '/', len(ids), flush=True)
     if args.gdl:
         gdl_ids = [e for e in ids if by_id[guid(e['elementId'])].get('type') in ('Door', 'Window', 'Object', 'Lamp', 'Zone', 'Skylight', 'Label')]
-        for batch in chunks(gdl_ids, args.batch):
-            response = optional('GetGDLParametersOfElements', {'elements': batch})
+        def fetch_gdl(batch):
+            return optional('GetGDLParametersOfElements', {'elements': batch})
+        for batch, response in read_batches('GetGDLParametersOfElements', gdl_ids, args.batch, fetch_gdl,
+                                            timeout=getattr(api, 'timeout', None)):
             if response:
                 reference = archive_reference(api.last_archive, target, '/response/result/addOnCommandResponse/gdlParametersOfElements')
                 for row, (elem_id, values) in enumerate(aligned(response, 'gdlParametersOfElements', batch)):
@@ -170,15 +227,19 @@ def export(args):
     counts = collections.Counter(e['kind'] for e in manifest['elements'])
     statuses = collections.Counter(e['status'] for e in manifest['elements'])
     report = {'complete': True, 'counts': dict(counts), 'statuses': dict(statuses), 'warnings': snapshot['warnings'],
-              'issues': manifest['issues'], 'scope': 'current database; no visibility filters',
+              'issues': manifest['issues'], 'scope': snapshot.get('layerCombination',{}).get('name','current database'),
               'inventoryCount': len(snapshot['elementInventory']), 'include2D': args.include_2d,
               'properties': args.properties, 'propertyScope': args.property_scope, 'gdl': args.gdl, 'ifc': args.ifc,
               'gdlStorage': 'archivedResponsesWithSha256References',
               'snapshotConsistency': 'document/story checked; element edits are not locked'}
     report['relationCoverage'] = {}
     report['meshGeometryCoverage'] = snapshot['meshGeometryCoverage']
+    report['wallGeometryCoverage'] = snapshot['wallGeometryCoverage']
     for kind in ('Wall', 'Zone', 'Beam', 'Door', 'Window', 'Roof', 'Shell', 'Skylight'):
         rows = [e for e in snapshot['elements'] if e.get('type') == kind]
+        if kind=='Zone' and snapshot.get('skipZoneRelations'):
+            report['relationCoverage'][kind] = dict(expected=0,retrieved=0,errors=0,missing=0,disabled=len(rows))
+            continue
         retrieved = sum(isinstance(e.get('relations'), dict) and 'error' not in e['relations'] for e in rows)
         errors = sum(isinstance(e.get('relations'), dict) and 'error' in e['relations'] for e in rows)
         report['relationCoverage'][kind] = {'expected': len(rows), 'retrieved': retrieved,

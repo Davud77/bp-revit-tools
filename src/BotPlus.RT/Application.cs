@@ -26,18 +26,10 @@ public sealed class Application : IExternalApplication
                 ("Ac2Revit", "modules/ac2revit/dist/Revit2026/Ac2Revit.dll", "Ac2Revit.App"),
                 ("ОВ", "modules/ov/HeatLossViewer.dll", "HeatLossViewer.App"),
                 ("Отверстия", "modules/openings/BotPlus.Openings.dll", "BotPlus.Openings.App"),
+                ("База УГО", "modules/eom/BotPlus.Eom.dll", "BotPlus.Eom.EquipmentApp"),
                 ("ЭОМ", "modules/eom/BotPlus.Eom.dll", "BotPlus.Eom.App")
             })
-            {
-                if (BotPlusSettings.HiddenPanels.Contains(panel)) continue;
-                var assembly = Assembly.LoadFrom(Path.Combine(root, file));
-                var module = (IExternalApplication)Activator.CreateInstance(assembly.GetType(type, throwOnError: true)!)!;
-                // Include the failing module so partially registered handlers are cleaned up.
-                started.Add(module);
-                if (module.OnStartup(application) != Result.Succeeded)
-                    throw new InvalidOperationException($"Не удалось загрузить модуль {type}.");
-                ribbon.CapturePanels(application, panel);
-            }
+                StartModule(application, root, panel, file, type);
             if (!BotPlusSettings.HiddenPanels.Contains("Марки"))
             {
                 var tags=application.CreateRibbonPanel("BotPlus RT","Марки");
@@ -47,6 +39,8 @@ public sealed class Application : IExternalApplication
             if (!BotPlusSettings.HiddenPanels.Contains("Спецификации"))
             {
                 var schedules = application.CreateRibbonPanel("BotPlus RT", "Спецификации");
+                schedules.AddItem(new PushButtonData("BotPlusParameterSum", "Сумма\nпараметров", typeof(Application).Assembly.Location,
+                    typeof(ParameterSumCommand).FullName!) { ToolTip = "Сумма параметров выделенных элементов с округлением и коэффициентом." });
                 schedules.AddItem(new PushButtonData("BotPlusScheduleNumbering", "Нумерация", typeof(Application).Assembly.Location,
                     typeof(ScheduleNumberingCommand).FullName!) { ToolTip = "Пронумеровать элементы в порядке строк активной спецификации.",
                     AvailabilityClassName = typeof(ScheduleNumberingAvailable).FullName! });
@@ -71,8 +65,11 @@ public sealed class Application : IExternalApplication
                     typeof(CopyFromProjectCommand).FullName!));
             }
             ribbon.CapturePanels(application);
+            StartModule(application, root, "Горячие клавиши", "modules/hotkeys/BotPlus.Hotkeys.dll", "BotPlus.Hotkeys.App");
             ribbon.Complete();
             StartupUpdates.Attach(application);
+            QuickSelection.Attach(application);
+            ViewTabService.Attach(application);
             return Result.Succeeded;
         }
         catch (Exception error)
@@ -83,11 +80,27 @@ public sealed class Application : IExternalApplication
         }
     }
 
+    void StartModule(UIControlledApplication application, string root, string panel, string file, string type)
+    {
+        if (BotPlusSettings.HiddenPanels.Contains(panel)) return;
+        if (panel == "Ac2Revit")
+            Assembly.LoadFrom(Path.Combine(Path.GetDirectoryName(Path.Combine(root,file))!, "BotPlus.Ac2Revit.Core.dll"));
+        var assembly = Assembly.LoadFrom(Path.Combine(root, file));
+        var module = (IExternalApplication)Activator.CreateInstance(assembly.GetType(type, throwOnError: true)!)!;
+        // Include the failing module so partially registered handlers are cleaned up.
+        started.Add(module);
+        if (module.OnStartup(application) != Result.Succeeded)
+            throw new InvalidOperationException($"Не удалось загрузить модуль {type}.");
+        ribbon!.CapturePanels(application, panel);
+    }
+
     public Result OnShutdown(UIControlledApplication application)
     {
         ribbon?.Dispose();
         ribbon = null;
         StartupUpdates.Detach(application);
+        QuickSelection.Detach(application);
+        ViewTabService.Detach(application);
         ViewportContext.Detach(application);
         ScheduleContext.Detach(application);
         foreach (var module in started.AsEnumerable().Reverse())

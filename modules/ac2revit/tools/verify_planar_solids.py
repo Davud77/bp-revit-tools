@@ -6,9 +6,20 @@ to 0.1 micrometre for 2D unions; unmatched planes or uncovered regions reject.
 import argparse
 import json
 from pathlib import Path
+import sys
 import numpy as np
 import shapely
 from shapely.geometry import Polygon
+
+
+def geometry_path(path):
+    """Use a Windows extended path for long local paths passed by Revit."""
+    absolute = str(path.absolute())
+    if sys.platform == 'win32' and len(absolute) >= 248 and not absolute.startswith('\\\\?\\'):
+        if absolute.startswith('\\\\'):
+            return Path('\\\\?\\UNC\\' + absolute[2:])
+        return Path('\\\\?\\' + absolute)
+    return path
 
 
 def verify(reference, actual):
@@ -51,5 +62,5 @@ def verify(reference, actual):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser();parser.add_argument('--input',type=Path,required=True);parser.add_argument('--out',type=Path,required=True);args=parser.parse_args()
-    data=json.loads(args.input.read_text(encoding='utf-8'));result=verify(data['reference'],data['actual'])
-    args.out.write_text(json.dumps(result,indent=2),encoding='utf-8');print('Verified complete planar coverage')
+    data=json.loads(geometry_path(args.input).read_text(encoding='utf-8'));result=verify(data['reference'],data['actual'])
+    geometry_path(args.out).write_text(json.dumps(result,indent=2),encoding='utf-8');print('Verified complete planar coverage')

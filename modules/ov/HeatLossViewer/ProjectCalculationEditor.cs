@@ -86,7 +86,8 @@ public sealed class ProjectCalculationEditor : TabControl
                 foreach (var (key, property) in Climate) if (readClimate(property) is double n) settings[key] = n;
                 settings["method"] = "poteri"; settings["reviewed"] = data.Reviewed; settings["orientationAdditions"] = data.OrientationAdditions;
                 settings["floorOverrides"] = data.FloorOverrides; settings["roomOverrides"] = data.RoomOverrides;
-                var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Исходные данные JSON|*.json", FileName = "ov-inputs.json" };
+                var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "Исходные данные JSON|*.json", FileName = "Исходные данные ОВ.json",
+                    InitialDirectory = BotPlus.Shared.OutputPaths.DirectoryFor("ОВ") };
                 if (dialog.ShowDialog() == true) File.WriteAllText(dialog.FileName, JsonSerializer.Serialize(new { settings }, BuildingExportWriter.JsonOptions));
             }
             catch (Exception ex) { System.Windows.MessageBox.Show("Не удалось сохранить исходные данные: " + ex.Message); }

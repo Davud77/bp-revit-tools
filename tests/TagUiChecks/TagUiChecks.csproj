@@ -5,6 +5,11 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/BotPlus.RT/TagOptionsBar.cs" Link="TagOptionsBar.cs" />
+    <Compile Include="../../src/BotPlus.RT/SelectionBar.cs" Link="SelectionBar.cs" />
+    <Compile Include="../../src/BotPlus.RT/CopyWindow.cs" Link="CopyWindow.cs" />
+    <Compile Include="../../src/BotPlus.RT/ParameterTotals.cs" Link="ParameterTotals.cs" />
+    <Compile Include="../../src/BotPlus.RT/ParameterSumWindow.cs" Link="ParameterSumWindow.cs" />
+    <Compile Include="../../src/BotPlus.RT/SelectionFilters.cs" Link="SelectionFilters.cs" />
     <Compile Include="../../src/BotPlus.RT/TagCopyOptions.cs" Link="TagCopyOptions.cs" />
     <Compile Include="../../src/Shared/BotPlusUi.cs" Link="BotPlusUi.cs" />
   </ItemGroup>

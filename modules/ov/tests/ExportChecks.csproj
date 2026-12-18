@@ -33,5 +33,6 @@
     <EmbeddedResource Include="..\HeatLossViewer\Viewer\RadiatorSelection.js" LogicalName="HeatLossViewer.Viewer.RadiatorSelection.js" />
     <EmbeddedResource Include="..\HeatLossViewer\Viewer\RadiatorUI.js" LogicalName="HeatLossViewer.Viewer.RadiatorUI.js" />
     <EmbeddedResource Include="..\HeatLossViewer\Viewer\RadiatorCatalog.json" LogicalName="HeatLossViewer.Viewer.RadiatorCatalog.json" />
+    <EmbeddedResource Include="..\HeatLossViewer\Viewer\Vendor\*" LogicalName="HeatLossViewer.Viewer.Vendor.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

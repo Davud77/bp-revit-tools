@@ -208,6 +208,27 @@ public static class MepGeometry
         return seen;
     }
 
+    // Only successive inline components travel rigidly. Follow the flexible part of
+    // the run for verification, including its first branch or equipment boundary.
+    public static (HashSet<T> Moving, HashSet<T> Watched) PipeRun<T>(T source, T target,
+        Func<T, (bool Inline, bool Continue, IEnumerable<T> Peers)> read) where T : notnull
+    {
+        var moving = new HashSet<T> { source };
+        var watched = new HashSet<T> { target };
+        var queue = new Queue<(T Id, bool Rigid)>();
+        queue.Enqueue((source, true));
+        while (queue.TryDequeue(out var item))
+        {
+            if (!watched.Add(item.Id)) continue;
+            var node = read(item.Id);
+            bool rigid = item.Rigid && (node.Inline || item.Id.Equals(source));
+            if (rigid) moving.Add(item.Id);
+            if (node.Continue || item.Id.Equals(source))
+                foreach (var peer in node.Peers) queue.Enqueue((peer, rigid));
+        }
+        return (moving, watched);
+    }
+
     /// <summary>Degrees typed by the user, comma or dot; result in radians.</summary>
     public static double ParseAngle(string text)
     {

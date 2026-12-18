@@ -68,7 +68,7 @@ def prepare(args,ifc_model=None):
                     if iterator.initialize():
                         while True:
                             shape=iterator.get()
-                            triangles=np.array(shape.geometry.faces,dtype=int).reshape(-1,3);meshes[shape.id]=(np.array(shape.geometry.verts).reshape(-1,3),triangles,styles_of_shape(shape.geometry,len(triangles)))
+                            triangles=np.array(shape.geometry.faces,dtype=int).reshape(-1,3);meshes[shape.id]=(np.array(shape.geometry.verts).reshape(-1,3),triangles,styles_of_shape(shape.geometry,len(triangles),model))
                             if not iterator.next():break
                     del iterator
                 result=prepare_bodies(args.manifest,args.ifc,folder,kind=kind,keys=source_keys,ifc_model=model,frame=frame,manifest=m,identities=identities,ifc_sha=ifc_sha,meshes=meshes)

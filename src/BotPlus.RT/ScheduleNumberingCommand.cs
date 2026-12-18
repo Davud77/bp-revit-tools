@@ -38,22 +38,39 @@ public sealed class ScheduleNumberingCommand : IExternalCommand
         if (parameters.Count == 0) throw new InvalidOperationException("В спецификации нет доступных для записи текстовых или целочисленных полей экземпляра.");
         var selection = ui.Selection.GetElementIds().Select(id => id.Value).ToHashSet();
         var selected = candidates.Select(e => e.Id.Value).Where(selection.Contains).ToHashSet();
-        var window = new ScheduleNumberingWindow(parameters, selected.Count > 0, ScheduleNumbering.SortParameters(schedule));
+        var preferencesPath = ScheduleNumberingPreferences.FilePath;
+        var window = new ScheduleNumberingWindow(parameters, selected.Count > 0, ScheduleNumbering.SortParameters(schedule),
+            ScheduleNumberingPreferences.Load(preferencesPath));
         new WindowInteropHelper(window) { Owner = app.MainWindowHandle };
         if (window.ShowDialog() != true) return Result.Cancelled;
         var chosen = window.Parameter!;
         if (window.Clear)
         {
             ScheduleNumbering.Clear(doc, candidates, chosen, selected);
+            SavePreferences();
             return Result.Succeeded;
         }
         var scope = window.SelectedOnly ? selected : null;
         var rows = ScheduleNumbering.ReadRows(doc, schedule, candidates, chosen, window.SortParameter, scope);
         var result = ScheduleNumbering.Apply(doc, rows, chosen, window.Start, scope);
+        SavePreferences();
         if (result.Skipped > 0)
             TaskDialog.Show("Нумерация", $"Пронумеровано элементов: {result.Updated}. Пропущено: {result.Skipped}." +
                 (result.Errors.Count > 0 ? "\n" + string.Join("\n", result.Errors) : ""));
         return Result.Succeeded;
+
+        void SavePreferences()
+        {
+            try
+            {
+                var sort = window.SortParameter;
+                new ScheduleNumberingPreferences(chosen.Id, chosen.Name, sort?.Id, sort?.Name, window.PreferSelectedOnly).Save(preferencesPath);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                TaskDialog.Show("Нумерация", "Не удалось запомнить настройки для следующего запуска.\n" + error.Message);
+            }
+        }
     }
 }
 

@@ -16,6 +16,9 @@ internal static class InsulationStore
     static string? lastJson;
     static InsulationSettings last = new();
 
+    internal static bool HasSettings(Document doc) =>
+        Schema.Lookup(SchemaId) is { } schema && doc.ProjectInformation.GetEntity(schema).IsValid();
+
     internal static InsulationSettings Read(Document doc)
     {
         var schema = Schema.Lookup(SchemaId);
@@ -94,7 +97,7 @@ internal static class InsulationEngine
 
     internal static IEnumerable<Pipe> Pipes(Document doc) => new FilteredElementCollector(doc).OfClass(typeof(Pipe)).Cast<Pipe>();
 
-    static bool IsFitting(Element e) => e.Category?.BuiltInCategory is BuiltInCategory.OST_PipeFitting or BuiltInCategory.OST_PipeAccessory;
+    internal static bool IsFitting(Element e) => e.Category?.BuiltInCategory is BuiltInCategory.OST_PipeFitting or BuiltInCategory.OST_PipeAccessory;
 
     /// <summary>
     /// Правило элемента. Труба — по своей системе и наименованию; фитинг и арматура — по соединённой трубе
@@ -104,11 +107,19 @@ internal static class InsulationEngine
     {
         if (element is Pipe) return settings.Resolve(SystemType(element), Key(element));
         if (!IsFitting(element)) return null;
+        foreach (var pipes in NearbyPipes(element))
+            foreach (var pipe in pipes.OrderByDescending(DiameterMm))
+                if (settings.Resolve(SystemType(pipe), Key(pipe)) is { } rule) return rule;
+        return null;
+    }
+
+    static IEnumerable<List<Pipe>> NearbyPipes(Element element)
+    {
         var seen = new HashSet<ElementId> { element.Id };
         var front = new List<Element> { element };
-        InsulationRule? best = null; double bestD = -1;
-        for (int depth = 0; depth < 4 && front.Count > 0 && best is null; depth++)
+        for (int depth = 0; depth < 4 && front.Count > 0; depth++)
         {
+            var pipes = new List<Pipe>();
             var next = new List<Element>();
             foreach (var e in front)
                 foreach (var c in Mep.Connectors(e))
@@ -116,16 +127,23 @@ internal static class InsulationEngine
                     {
                         var owner = n.Owner;
                         if (!seen.Add(owner.Id)) continue;
-                        if (owner is Pipe pipe)
-                        {
-                            double d = DiameterMm(pipe);
-                            if (d > bestD && settings.Resolve(SystemType(pipe), Key(pipe)) is { } rule) { best = rule; bestD = d; }
-                        }
+                        if (owner is Pipe pipe) pipes.Add(pipe);
                         else if (IsFitting(owner)) next.Add(owner);
                     }
+            if (pipes.Count > 0) yield return pipes;
             front = next;
         }
-        return best;
+    }
+
+    internal static bool SelectedHost(Element host, InsulationSelection selection)
+    {
+        if (!HostCategories.Any(c => host.Category?.BuiltInCategory == c.Category && selection.Categories.HasFlag(c.Flag))) return false;
+        if (selection.AllSystems) return true;
+        if (selection.BySystem && SystemType(host) is { } system) return selection.MatchesSystem(system);
+        bool Matches(Pipe pipe) => selection.BySystem ? selection.MatchesSystem(SystemType(pipe)) : selection.Matches(SystemType(pipe), Key(pipe));
+        if (host is Pipe pipe) return Matches(pipe);
+        // Keep shared fittings at the boundary of the selection.
+        return IsFitting(host) && NearbyPipes(host).FirstOrDefault()?.All(Matches) == true;
     }
 
     /// <summary>Типы изоляции труб проекта по имени.</summary>
@@ -230,7 +248,7 @@ internal static class InsulationHistory
         }
     }
 
-    static void Record(Element host)
+    internal static void Record(Element host)
     {
         if (WasInsulated(host)) return;
         var schema = Schema.Lookup(Id);
@@ -248,10 +266,7 @@ internal static class InsulationHistory
         host.SetEntity(record);
     }
 
-    internal static void Forget(Element host)
-    {
-        if (WasInsulated(host) && Schema.Lookup(Id) is { } schema) host.DeleteEntity(schema);
-    }
+
 }
 
 /// <summary>Новые и изменённые трубы, фитинги и арматура сразу получают изоляцию по правилам проекта.</summary>
@@ -326,8 +341,8 @@ internal sealed class InsulationUpdater : IUpdater
 
 internal sealed class RevitInsulationModel(Document doc) : IInsulationModel
 {
-    readonly List<(string? System, string Name, double D, bool Insulated)> pipes = InsulationEngine.Pipes(doc)
-        .Select(p => (InsulationEngine.SystemType(p), InsulationEngine.Key(p), InsulationEngine.DiameterMm(p), InsulationEngine.Existing(doc, p.Id) != null)).ToList();
+    readonly List<(string System, string Name, double D, bool Insulated)> pipes = InsulationEngine.Pipes(doc)
+        .Select(p => (InsulationEngine.SystemType(p) ?? InsulationPolicy.Unassigned, InsulationEngine.Key(p), InsulationEngine.DiameterMm(p), InsulationEngine.Existing(doc, p.Id) != null)).ToList();
 
     /// <summary>Только системы, в которых есть трубы.</summary>
     public IReadOnlyList<string> Systems() =>
@@ -354,17 +369,29 @@ public sealed class InsulationCommand : IExternalCommand
             var doc = ui.Document;
             if (doc.IsFamilyDocument) { TaskDialog.Show("Изоляция", "Откройте проект."); return Result.Cancelled; }
             // Selected pipes preselect their systems.
-            var picked = ui.Selection.GetElementIds().Select(doc.GetElement).OfType<Pipe>().Select(InsulationEngine.SystemType).OfType<string>().Distinct().ToList();
+            var selected = ui.Selection.GetElementIds().Select(doc.GetElement)
+                .Where(e => e is Pipe or PipeInsulation || InsulationEngine.IsFitting(e)).ToList();
+            var ids = selected.Select(e => e.Id).ToHashSet();
+            var picked = selected.Select(e => e is PipeInsulation i ? doc.GetElement(i.HostElementId) : e).OfType<Pipe>().Select(InsulationEngine.SystemType).OfType<string>().Distinct().ToList();
             var stored = InsulationStore.Read(doc);
             var insulation = new FilteredElementCollector(doc).OfClass(typeof(PipeInsulation)).Cast<PipeInsulation>()
                 .ToDictionary(i => i.Id, i => i.HostElementId);
-            var window = new InsulationWindow(new RevitInsulationModel(doc), stored.Clone(), picked, insulation.Count);
+            var targets = new Dictionary<ElementId, ElementId>();
+            int Prepare(InsulationSelection selection)
+            {
+                targets = insulation.Where(pair => (ids.Count == 0 || ids.Contains(pair.Key) || ids.Contains(pair.Value))
+                    && doc.GetElement(pair.Value) is { } host && InsulationEngine.SelectedHost(host, selection))
+                    .ToDictionary(pair => pair.Key, pair => pair.Value);
+                return targets.Count;
+            }
+            var window = new InsulationWindow(new RevitInsulationModel(doc), stored.Clone(), picked, Prepare, ids.Count > 0,
+                newProject: !InsulationStore.HasSettings(doc));
             new WindowInteropHelper(window) { Owner = data.Application.MainWindowHandle };
             if (window.ShowDialog() != true) return Result.Cancelled;
-            if (window.DeleteAllRequested)
+            if (window.DeleteRequested)
             {
-                RemoveAll(doc, insulation, stored.Clone());
-                TaskDialog.Show("Изоляция", $"Удалено экземпляров изоляции трубопроводов: {insulation.Count}. Автопостроение выключено.");
+                RemoveSelected(doc, targets, insulation, stored);
+                TaskDialog.Show("Изоляция", $"Удалено экземпляров изоляции трубопроводов: {targets.Count}.");
                 return Result.Succeeded;
             }
             if (window.Result is not { } settings) return Result.Cancelled;
@@ -386,22 +413,22 @@ public sealed class InsulationCommand : IExternalCommand
         catch (Exception error) { message = error.Message; return Result.Failed; }
     }
 
-    static void RemoveAll(Document doc, Dictionary<ElementId, ElementId> insulation, InsulationSettings settings)
+    static void RemoveSelected(Document doc, Dictionary<ElementId, ElementId> targets, Dictionary<ElementId, ElementId> insulation, InsulationSettings settings)
     {
-        using var transaction = new Transaction(doc, "BotPlus: удалить всю изоляцию трубопроводов");
+        using var transaction = new Transaction(doc, "BotPlus: удалить выделенную изоляцию трубопроводов");
         if (transaction.Start() != TransactionStatus.Started)
             throw new InvalidOperationException("Revit не начал удаление изоляции.");
-        settings.Auto = false;
+        if (targets.Count == 0) throw new InvalidOperationException("Нет выбранной изоляции.");
         bool suspended = InsulationUpdater.Suspended;
         InsulationUpdater.Suspended = true;
         try
         {
-            var removed = doc.Delete(insulation.Keys.ToList()).ToHashSet();
-            if (!insulation.Keys.All(removed.Contains) || removed.Overlaps(insulation.Values))
-                throw new InvalidOperationException("Revit не смог удалить всю изоляцию с сохранением труб и фитингов.");
-            foreach (var id in insulation.Values.Distinct())
-                if (doc.GetElement(id) is { } host) InsulationHistory.Forget(host);
-            InsulationStore.Write(doc, settings);
+            if (settings.PreserveManualRemovals)
+                foreach (var id in targets.Values.Distinct()) InsulationHistory.Record(doc.GetElement(id));
+            var removed = doc.Delete(targets.Keys.ToList()).ToHashSet();
+            if (!targets.Keys.All(removed.Contains) || removed.Overlaps(insulation.Keys.Except(targets.Keys)) || removed.Overlaps(insulation.Values))
+                throw new InvalidOperationException("Revit не смог удалить только выбранную изоляцию.");
+
             if (transaction.Commit() != TransactionStatus.Committed)
                 throw new InvalidOperationException("Revit отменил удаление изоляции.");
         }

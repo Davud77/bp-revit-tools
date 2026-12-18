@@ -20,6 +20,12 @@ internal static class Program
             var verify = args.FirstOrDefault(a => a.StartsWith("--verify-payload="));
             if (verify is not null)
             {
+                if (Path.GetDirectoryName(typeof(Form).Assembly.Location) != Path.GetDirectoryName(Environment.ProcessPath) ||
+                    Path.GetDirectoryName(typeof(object).Assembly.Location) != Path.GetDirectoryName(Environment.ProcessPath))
+                    throw new InvalidOperationException("Мастер использует системную среду вместо встроенной.");
+                ApplicationConfiguration.Initialize();
+                using var wizard = new SetupWindow(false);
+                _ = wizard.Handle;
                 Deployment.VerifyPayload(verify[17..]);
                 return 0;
             }
@@ -29,10 +35,10 @@ internal static class Program
                 var temp = Path.Combine(Path.GetTempPath(), "BotPlusRT-Uninstall-" + Guid.NewGuid().ToString("N"));
                 Directory.CreateDirectory(temp);
                 var runner = Path.Combine(temp, "Uninstall.exe");
-                File.Copy(Environment.ProcessPath!, runner);
+                File.Copy(Deployment.SetupPath, runner);
                 var start = new ProcessStartInfo(runner) { UseShellExecute = false };
                 start.ArgumentList.Add("--uninstall-worker");
-                start.ArgumentList.Add("--parent=" + Environment.ProcessId);
+                start.ArgumentList.Add("--parent=" + Deployment.SetupPid);
                 if (silent) start.ArgumentList.Add("--silent");
                 Process.Start(start);
                 return 0;
@@ -71,10 +77,10 @@ internal static class Program
 
     static void ScheduleRunnerCleanup()
     {
-        var dir = Path.GetDirectoryName(Environment.ProcessPath!)!;
+        var dir = Path.GetDirectoryName(Deployment.SetupPath)!;
         var temp = Path.GetFullPath(Path.GetTempPath());
         if (!dir.StartsWith(temp, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(dir).StartsWith("BotPlusRT-Uninstall-")) return;
-        var script = $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{dir.Replace("'", "''")}' -Recurse -Force";
+        var script = $"Wait-Process -Id {Deployment.SetupPid} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{dir.Replace("'", "''")}' -Recurse -Force";
         var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-EncodedCommand");
         start.ArgumentList.Add(Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(script)));

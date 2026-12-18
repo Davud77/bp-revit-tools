@@ -41,6 +41,23 @@ class SourceCaptureTests(unittest.TestCase):
             probe.assert_not_called();self.assertTrue(state['preparedOffline']);self.assertEqual(state['captureHash'],capture['hash'])
             self.assertEqual(json.loads((session.parent/'last-completed.json').read_text())['session'],str(session/'session.json'))
 
+    def test_old_capture_quick_mode_skips_only_standalone_ifc(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);session,info=self.capture(root);seal(session,info)
+            state=json.loads((session/'session.json').read_text())
+            state.update(status='exporting',layerCombination=dict(name='sample'),exportMode='combined')
+            write_json(session/'session.json',state)
+            args=argparse.Namespace(session=session,port=19723,assets=root/'assets',prepare_only=True)
+            def prepare(folder,manifest,ifc,assets):
+                self.assertEqual(ifc,session/'source/model.ifc')
+                write_json(folder/'pipeline.json',dict(pipelineFormat='ac2r.pipeline/1'))
+            with patch.object(revit_session,'ROOT',root),patch.object(revit_session,'probe') as probe,patch.object(revit_session,'prepare_pipeline',side_effect=prepare),patch.object(revit_session,'write_separator_plan'),patch('source_capture.memory_budget',return_value=dict(defer=False)),patch('export_options.ifc_deliverable') as publish_ifc:
+                ready=revit_session.continue_session(args)
+            probe.assert_not_called();publish_ifc.assert_not_called()
+            self.assertTrue(ready['standaloneIfcDeferred'])
+            self.assertTrue(Path(ready['outputs']['json']).exists())
+            self.assertEqual(ready['status'],'ready')
+
     def test_changed_ifc_blocks_preparation_and_preserves_previous_ready_pointer(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);session,info=self.capture(root);seal(session,info)

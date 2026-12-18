@@ -41,7 +41,7 @@ public sealed class InsulationSettings
     public InsulationRule? Resolve(string? system, string name)
     {
         InsulationRule? Find(string s) => Rules.FirstOrDefault(r => r.InsulationType != null && Same(r.System, s) && Same(r.Name, name));
-        return (system is { Length: > 0 } ? Find(system) : null) ?? Find("");
+        return Find(string.IsNullOrEmpty(system) ? InsulationPolicy.Unassigned : system) ?? Find("");
     }
 
     public InsulationRule? Get(string system, string name) => Rules.FirstOrDefault(r => Same(r.System, system) && Same(r.Name, name));
@@ -105,6 +105,7 @@ public static class InsulationPolicy
         string d = diameterMm > 0 ? Math.Round(diameterMm, 1).ToString("0.#", System.Globalization.CultureInfo.CurrentCulture) : "";
         return template.Replace(DiameterToken, d).Trim();
     }
+    public const string Unassigned = "Без системы";
     public const string AllSystemsLabel = "Все системы";
     public const string NoInsulation = "— не задано";
     /// <summary>Отмечено несколько систем с разными правилами строки; без правки строка их не меняет.</summary>
@@ -145,4 +146,127 @@ public interface IInsulationModel
     /// <summary>Трубы отмеченных систем, сгруппированные по ADSK_Наименование; «» среди систем — все трубы проекта.</summary>
     IReadOnlyList<PipeGroup> Pipes(IReadOnlyCollection<string> systems);
     IReadOnlyList<string> InsulationTypes();
+}
+
+internal sealed class InsulationSelection(IEnumerable<(string System, string Name)> rows, InsulationCategories categories, IReadOnlyCollection<string>? wholeSystems = null)
+{
+    internal InsulationCategories Categories { get; } = categories;
+    readonly Dictionary<string, HashSet<string>> selected = rows
+        .GroupBy(r => r.System, StringComparer.CurrentCultureIgnoreCase)
+        .ToDictionary(g => g.Key, g => g.Select(r => r.Name).ToHashSet(StringComparer.CurrentCultureIgnoreCase),
+            StringComparer.CurrentCultureIgnoreCase);
+
+    internal bool BySystem => wholeSystems != null;
+    internal bool AllSystems => wholeSystems?.Contains("") == true;
+    internal bool MatchesSystem(string? system) => AllSystems ||
+        wholeSystems?.Contains(system ?? InsulationPolicy.Unassigned, StringComparer.CurrentCultureIgnoreCase) == true;
+
+    internal bool Matches(string? system, string name) => BySystem ? MatchesSystem(system) :
+        selected.TryGetValue(system ?? InsulationPolicy.Unassigned, out var names) && names.Contains(name);
+}
+
+internal sealed class InsulationDefaults
+{
+    // Only numeric branch suffixes share defaults. В11 and В1 are distinct.
+    internal static string ProfileSystem(string system) =>
+        System.Text.RegularExpressions.Regex.Replace(system, @"(?<=[0-9])(?:\.[0-9]+)+$", "");
+
+    internal const string Cold = "ADSK_Водопровод_В1";
+    internal const string Hot = "ADSK_Водопровод_Т3";
+    const string Prefix = "ADSK_Трубки теплоизоляционные";
+    public string BulkType { get; set; } = "ADSK_Гофра защитная красная";
+    public double Thickness { get; set; } = 13;
+    public InsulationSettings Values { get; set; } = new() { Auto = false, PreserveManualRemovals = false };
+
+    internal static string FileName => System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "BotPlus.RT", "InsulationDefaults.json");
+
+    internal static InsulationDefaults Read(IReadOnlyList<string> types, string path)
+    {
+        if (!System.IO.File.Exists(path)) return Factory(types);
+        var data = JsonSerializer.Deserialize<InsulationDefaults>(System.IO.File.ReadAllText(path));
+        if (data?.Values?.Rules == null || InsulationPolicy.ThicknessError(data.Thickness) != null)
+            throw new InvalidOperationException("Некорректные настройки изоляции.");
+        // Upgrade profiles saved before per-system defaults without replacing user edits.
+        var factory = Factory(types);
+        foreach (var rule in factory.Values.Rules.Where(r => r.System.Length > 0))
+            if (data.Find(rule.System, rule.Name) == null) data.Values.Rules.Add(rule);
+        foreach (var rule in data.Values.Rules.Where(r => r.InsulationType == Prefix))
+            rule.InsulationType = factory.Values.Rules[0].InsulationType;
+        data.Values.Validate();
+        return data;
+    }
+
+    internal void Save(string path)
+    {
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+        string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            System.IO.File.WriteAllText(temp, JsonSerializer.Serialize(this));
+            System.IO.File.Move(temp, path, true);
+        }
+        finally { System.IO.File.Delete(temp); }
+    }
+
+    internal static InsulationDefaults Factory(IReadOnlyList<string> types)
+    {
+        var data = new InsulationDefaults();
+        const string prefix = Prefix;
+        var matches = types.Where(t => t.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        string type = matches.FirstOrDefault(t => t.Equals(prefix, StringComparison.OrdinalIgnoreCase))
+            ?? (matches.Count == 1 ? matches[0] : prefix);
+        void Add(string pipe, int mm, string product) =>
+            data.Values.Put("", "Труба " + pipe, type, mm, "Трубная изоляция Thermaflex " + product);
+        Add("из сшитого полиэтилена ø16х2,2", 6, "ThermaCompact IS 16х6 мм");
+        Add("из сшитого полиэтилена ø20х2,8", 6, "ThermaCompact IS 20х6 мм");
+        Add("полиэтиленовая напорная ПЭ100 SDR17 ø110х6,6", 13, "ThermaEco (J-114)");
+        foreach (int dn in new[] { 15, 25, 32, 40, 65 })
+            data.Values.Rules.Add(new() { Name = $"Труба стальная водогазопроводная оцинкованная DN {dn}" });
+        const string steel = "стальная электросварная прямошовная ø";
+        Add(steel + "108х4", 13, "ThermaEco (J-108)");
+        Add(steel + "57х3,5", 9, "ThermaEco (E-60)");
+        Add(steel + "76х3,5", 9, "ThermaEco (E-76)");
+        Add(steel + "89х3,5", 9, "ThermaEco (E-89)");
+
+        const string galvanized = "стальная водогазопроводная оцинкованная DN ";
+        void Group(string system, string family, params (string Size, int Mm, int Bore)[] sizes)
+        {
+            foreach (var (size, mm, bore) in sizes)
+            {
+                // The two galvanized 9 mm products use "9" rather than "09" in ADSK_Наименование.
+                string code = system == Hot && family == galvanized ? mm.ToString() : mm.ToString("00");
+                data.Values.Put(system, "Труба " + family + size, type, mm, $"Трубная изоляция Thermaflex ThermaEco ({code}-{bore})");
+            }
+        }
+        const string pex = "из сшитого полиэтилена ø";
+        Group(Cold, pex, ("16х2,2",6,18), ("20х2,8",6,22), ("25х3,5",6,28), ("32х4,4",6,35));
+        Group(Cold, "полипропиленовая PN10 ø",
+            ("110х10",13,114), ("20х1,9",6,22), ("25х2,3",6,28), ("32х3",6,35), ("40х3,7",9,42),
+            ("50х4,6",9,54), ("63х5,8",9,63), ("75х6,9",9,76), ("90х8,2",13,89));
+        Group(Cold, "полиэтиленовая напорная ПЭ100 SDR17 ø",
+            ("110х6,6",13,114), ("63х3,8",9,63), ("75х4,5",9,76), ("90х5,4",13,89));
+        Group(Cold, galvanized, ("100",13,108), ("125",13,133), ("15",6,22), ("150",13,159), ("20",6,28),
+            ("25",6,35), ("32",9,42), ("40",9,48), ("50",9,60), ("65",9,76), ("80",13,89));
+        Group(Cold, steel, ("108х4",13,108), ("133х4",13,133), ("159х4,5",13,159),
+            ("57х3,5",9,60), ("76х3,5",9,76), ("89х3,5",13,89));
+        Group(Hot, pex, ("16х2,2",9,18), ("20х2,8",9,22), ("25х3,5",9,28), ("32х4,4",9,35));
+        Group(Hot, "полипропиленовая PN20 ø",
+            ("110х18,4",20,114), ("20х3,4",9,22), ("25х4,2",9,28), ("32х5,4",13,35), ("40х6,7",20,42),
+            ("50х8,4",20,54), ("63х10,5",20,63), ("75х12,5",20,76), ("90х15",20,89));
+        Group(Hot, galvanized, ("100",20,108), ("125",20,133), ("15",9,22), ("150",20,159), ("20",9,28),
+            ("25",13,35), ("32",20,42), ("40",20,48), ("50",20,60), ("65",20,76), ("80",20,89));
+        Group(Hot, steel, ("108х4",20,108), ("133х4",20,133), ("159х4,5",20,159),
+            ("57х3,5",20,60), ("76х3,5",20,76), ("89х3,5",20,89));
+        return data;
+    }
+
+    internal InsulationRule? Find(string system, string name)
+    {
+        string key = Key(name);
+        return Values.Rules.FirstOrDefault(r => string.Equals(r.System, system, StringComparison.OrdinalIgnoreCase) && Key(r.Name) == key);
+    }
+
+    internal static string Key(string name) => string.Concat(name.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c)))
+        .Replace('×', 'х').Replace('x', 'х').Replace('⌀', 'ø').Replace('∅', 'ø').Replace('.', ',');
 }

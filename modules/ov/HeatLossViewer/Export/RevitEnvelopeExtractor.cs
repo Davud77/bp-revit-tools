@@ -10,7 +10,7 @@ public sealed class RevitEnvelopeExtractor : IDisposable
     private readonly string source;
     private readonly Transform transform;
     private readonly SpatialElementGeometryCalculator calculator;
-    private readonly Dictionary<string,List<Solid>> solids = [];
+    private readonly Dictionary<long, Solid?> wallSolids = [];
     private static double M(double v) => UnitUtils.ConvertFromInternalUnits(v, UnitTypeId.Meters);
     public RevitEnvelopeExtractor(Document doc, SpatialElementBoundaryOptions options, string source, Transform transform)
     {
@@ -84,16 +84,17 @@ public sealed class RevitEnvelopeExtractor : IDisposable
         };
         if(kind=="wall")
         {
-            surface.Triangles=WallCutGeometry.Triangles(face,transform);
-            if(host is Wall && host.Document.Equals(doc))
+            if(host is Wall && host.Document.Equals(doc) && face is PlanarFace)
             {
                 try
                 {
-                    if(!solids.TryGetValue(host.UniqueId,out var cached)) solids[host.UniqueId]=cached=WallCutGeometry.Solids(host);
+                    if(!wallSolids.TryGetValue(host.Id.Value,out var cached)) wallSolids[host.Id.Value]=cached=WallCutGeometry.WallSolid(host);
                     if(!WallCutGeometry.Apply(surface,face,cached,transform)) surface.AreaSource="room-face-cut-fallback-beta";
                 }
                 catch (Exception ex) { surface.AreaSource="room-face-cut-fallback-beta";surface.AreaNote=ex.Message; }
             }
+            else if (host is Wall && host.Document.Equals(doc)) surface.AreaSource = "room-face-cut-fallback-beta";
+            if (surface.NetArea is null) surface.Triangles = WallCutGeometry.Triangles(mesh, transform);
         }
         room.Surfaces.Add(surface);
     }
@@ -101,6 +102,10 @@ public sealed class RevitEnvelopeExtractor : IDisposable
     public void ReadOpenings(List<Room> rooms, Dictionary<long, RoomData> exported, BuildingData data)
     {
         if (exported.Count == 0) return;
+        var roomsByKey = exported.Values.ToDictionary(room => room.Key);
+        var roomsByHost = exported.Values.SelectMany(room => room.Surfaces.Select(s => s.HostKey)
+            .Where(key => key.Length > 0).Distinct().Select(key => (key, room)))
+            .ToLookup(pair => pair.key, pair => pair.room);
         // The lowest floor and highest horizontal boundary are demo assumptions, clearly retained in JSON.
         double lowest = exported.Values.Min(r => r.BaseElevation);
         double highest = exported.Values.Max(r => r.BaseElevation + r.Height);
@@ -188,20 +193,20 @@ public sealed class RevitEnvelopeExtractor : IDisposable
                 if (width <= 0 || height <= 0){data.Warnings.Add($"Проём {item.Id.Value}: ширина/высота не определена.");continue;}
                 // Prefer explicit phase associations. Geometric fallback is restricted to the actual host wall.
                 if (associated.Count == 0 && wall is not null)
-                    foreach (var dto in exported.Values.Where(r => r.Surfaces.Any(s => s.HostKey == hostKey)))
+                    foreach (var dto in roomsByHost[hostKey])
                         if (maxZ > dto.BaseElevation && minZ < dto.BaseElevation + dto.Height)
                         {
                             var local = transform.OfPoint(location);
                             if (DistanceToContour(dto, M(local.X), M(local.Y)) <= M(wall.Width) + .15) associated.Add(dto.Key);
                         }
                 var position = transform.OfPoint(new XYZ(location.X,location.Y,bbox.Min.Z + height*.5));
+                // Positions above are already transformed but still in feet. Use meters for all comparisons.
+                var p = new[] { M(position.X), M(position.Y), M(position.Z) };
                 var surfaceKeys = new Dictionary<string,string>();
-                foreach (var dto in exported.Values)
+                IEnumerable<RoomData> possibleRooms = associated.Count > 0 ? associated.Select(key => roomsByKey[key]) : exported.Values;
+                foreach (var dto in possibleRooms)
                 {
                     if (maxZ <= dto.BaseElevation || minZ >= dto.BaseElevation+dto.Height) continue;
-                    if (associated.Count > 0 && !associated.Contains(dto.Key)) continue;
-                    // Positions above are already transformed but still in feet. Use meters for all comparisons.
-                    var p = new[] { M(position.X), M(position.Y), M(position.Z) };
                     var match = dto.Surfaces.Where(s=>s.Kind=="wall" && s.Point.Length==3 &&
                         p[0]>=s.BoundsMin[0]-.35 && p[0]<=s.BoundsMax[0]+.35 && p[1]>=s.BoundsMin[1]-.35 && p[1]<=s.BoundsMax[1]+.35 &&
                         p[2]>=s.BoundsMin[2]-.1 && p[2]<=s.BoundsMax[2]+.1)
@@ -210,8 +215,8 @@ public sealed class RevitEnvelopeExtractor : IDisposable
                     if (match is not null) surfaceKeys[dto.Key] = match.Surface.Key;
                 }
                 if (associated.Count == 0)
-                    foreach (var pair in surfaceKeys.OrderBy(p=>DistanceToContour(exported.Values.First(r=>r.Key==p.Key),M(position.X),M(position.Y))).Take(2)) associated.Add(pair.Key);
-                if(inferred && associated.Count>0)window=!exported.Values.Where(r=>associated.Contains(r.Key)).Any(r=>minZ<=r.BaseElevation+.15);
+                    foreach (var pair in surfaceKeys.OrderBy(entry=>DistanceToContour(roomsByKey[entry.Key],p[0],p[1])).Take(2)) associated.Add(pair.Key);
+                if(inferred && associated.Count>0)window=!associated.Any(key=>minZ<=roomsByKey[key].BaseElevation+.15);
                 surfaceKeys = surfaceKeys.Where(p=>associated.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value);
                 var direction = transform.OfVector(tangent);
                 if(empty && data.Openings.Any(o=>o.HostKey==hostKey && hostKey.Length>0 && Math.Abs(o.Width-M(width))<.03 && Math.Abs(o.Height-M(height))<.03 &&
@@ -221,11 +226,11 @@ public sealed class RevitEnvelopeExtractor : IDisposable
                     Key = source + "/" + item.UniqueId, IdText = item.Id.Value.ToString(), HostKey = hostKey,
                     TypeKey = RevitOvLibrary.TypeKey(item, source + "/" + item.UniqueId),
                     Kind = window ? "window" : "door", Name = family is not null ? family.Symbol.FamilyName + " · " + family.Symbol.Name : item.Name,
-                    RoomKeys = associated.ToList(), Position = [M(position.X), M(position.Y), M(position.Z)],
+                    RoomKeys = associated.ToList(), Position = p,
                     Tangent = [direction.X,direction.Y,direction.Z], Width = M(width), Height = M(height),
                     GeometrySource = fallback ? "bounding-box-beta" : "family-parameters-beta",
                     IsEmpty=empty,ClassificationSource=inferred?"sill-height-beta":sourceMetadata?.Kind is "Door" or "Window"?"archicad-source-kind":"revit-category",
-                    IsExterior = (wall?.WallType.Function == WallFunction.Exterior || surfaceKeys.Any(p=>exported.Values.First(r=>r.Key==p.Key).Surfaces.Any(s=>s.Key==p.Value && s.Exposure=="outside"))) && associated.Count <= 1,
+                    IsExterior = (wall?.WallType.Function == WallFunction.Exterior || surfaceKeys.Any(entry=>roomsByKey[entry.Key].Surfaces.Any(s=>s.Key==entry.Value && s.Exposure=="outside"))) && associated.Count <= 1,
                     SurfaceKeys = surfaceKeys
                 });
             }
@@ -304,6 +309,6 @@ public sealed class RevitEnvelopeExtractor : IDisposable
     public void Dispose()
     {
         calculator.Dispose();
-        foreach(var solid in solids.Values.SelectMany(s=>s)) solid.Dispose();
+        foreach(var solid in wallSolids.Values) solid?.Dispose();
     }
 }

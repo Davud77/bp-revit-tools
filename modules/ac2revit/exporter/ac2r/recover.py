@@ -55,6 +55,7 @@ def recover(source, project_id):
         terminal = [p for p in paths if p.name > end and p.stem.endswith('_'+command)]
         if not terminal or body(read(terminal[-1])) != snapshot[field]:
             raise ValueError('Нет успешной завершающей проверки проекта/этажей: '+command)
+    excluded = {e['sourceGuid'] for e in snapshot.get('layerExcludedIdentities', [])}
     by_id = {row['sourceGuid']: row for row in snapshot['elements']}
     if len(by_id) != len(snapshot['elements']):
         raise ValueError('Duplicate source element GUID in checkpoint')
@@ -84,6 +85,8 @@ def recover(source, project_id):
         reference = archive_reference(path, source, '/response/result/addOnCommandResponse/'+result_key) if field == 'gdlReference' else None
         for ordinal, (elem, value) in enumerate(aligned(response, result_key, inputs)):
             key = guid(elem['elementId'])
+            if command == 'GetIFCIdsOfElements' and key in excluded:
+                continue
             if key not in by_id:
                 raise ValueError('Metadata refers to an unknown source GUID: '+key)
             if field != 'propertyBatches' and key in coverage[command]:

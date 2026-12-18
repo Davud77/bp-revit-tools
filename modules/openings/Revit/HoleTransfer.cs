@@ -34,7 +34,8 @@ internal static class HoleTransfer
         HoleStore.InTransaction(target,"Отверстия — перенос из «"+source.Title+"»",()=>
         {
             foreach(var id in obsolete)if(target.GetElement(id)!=null){target.Delete(id);removed++;}
-            if(send.Count>0)copied=ElementTransformUtils.CopyElements(source,send,target,Transform.Identity,new CopyPasteOptions()).Count;
+            if(send.Count>0)copied=ElementTransformUtils.CopyElements(source,send,target,Transform.Identity,new CopyPasteOptions())
+                .Count(id=>target.GetElement(id) is DirectShape shape&&shape.ApplicationId==HoleStore.AppId);
         });
         removed-=replaced;
         return new(copied,replaced,Math.Max(removed,0),skipped,target.Title,notes);

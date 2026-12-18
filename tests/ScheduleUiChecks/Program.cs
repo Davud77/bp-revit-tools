@@ -36,7 +36,25 @@ internal static class Program
             }
             window.Close();
         }
-        app.Shutdown(); Console.WriteLine("PASS numbering window: default parameter/value, selection availability, buttons and light/dark layout");
+        var preferences = new ScheduleNumberingPreferences(9, "Комментарии", null, null, true);
+        var path = Path.Combine(Path.GetTempPath(), $"botplus-numbering-{Guid.NewGuid():N}.json");
+        try
+        {
+            preferences.Save(path);
+            var loaded = ScheduleNumberingPreferences.Load(path);
+            if (loaded != preferences) throw new Exception("Preferences JSON round trip");
+            var restored = new ScheduleNumberingWindow([new(1, "Комментарии"), new(2, "ADSK_Позиция")],
+                true, [new(3, "ADSK_Единица измерения")], loaded);
+            if (restored.Parameter?.Id != 1 || restored.SortParameter != null || !restored.SelectedOnly)
+                throw new Exception("Stored parameter, explicit schedule order and selected-only flag");
+            restored.Close();
+            var unavailable = new ScheduleNumberingWindow([new(1, "Комментарии")], false, preferences: loaded);
+            if (unavailable.SelectedOnly || !unavailable.PreferSelectedOnly)
+                throw new Exception("Selected-only preference must survive a session without selected rows");
+            unavailable.Close();
+        }
+        finally { File.Delete(path); }
+        app.Shutdown(); Console.WriteLine("PASS numbering window and persisted preferences");
     }
 }
 namespace BotPlus.RT { internal sealed record NumberingSortParameter(long Id, string Name) { public string Label => Name; public override string ToString() => Label; } internal sealed record NumberingParameter(long Id, string Name) { public string Label => Name; public override string ToString() => Label; } }

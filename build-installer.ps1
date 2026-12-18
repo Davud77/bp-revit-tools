@@ -25,14 +25,18 @@ function New-Zip([string]$folder, [string]$zipPath) {
 }
 
 & (Join-Path $PSScriptRoot 'build.ps1') -RevitInstallDir $RevitInstallDir
+dotnet run --project (Join-Path $PSScriptRoot 'tests\EomChecks\EomChecks.csproj') -c Release -- --ugo-compat
+if ($LASTEXITCODE -ne 0) { throw 'UGO index 2.1.16 compatibility check failed.' }
 Push-Location (Join-Path $PSScriptRoot 'modules\codex-mcp\server')
 try {
     pnpm install --frozen-lockfile
     if ($LASTEXITCODE -ne 0) { throw 'MCP dependency installation failed.' }
 } finally { Pop-Location }
-$stage = Join-Path $PSScriptRoot ('Выходные данные/Сборочные данные/setup-' + [guid]::NewGuid().ToString('N'))
+# Keep bundled CPython packages below MAX_PATH even in a nested checkout.
+$stage = Join-Path $PSScriptRoot ('Выходные данные/Сборочные данные/s-' + [guid]::NewGuid().ToString('N').Substring(0,12))
+New-Item -ItemType Directory -Path $stage | Out-Null
 try {
-$payload = Join-Path $stage 'payload'
+$payload = Join-Path $stage 'p'
 New-Item -ItemType Directory -Force $stage,$OutputDirectory | Out-Null
 & (Join-Path $PSScriptRoot 'installer\prepare-tapir.ps1')
 node (Join-Path $PSScriptRoot 'scripts\package.mjs') $PSScriptRoot $payload $BuildPython $version
@@ -55,14 +59,24 @@ New-Item -ItemType Directory -Force (Join-Path $payload 'source') | Out-Null
 Copy-Item -LiteralPath $sourceZip -Destination (Join-Path $payload 'source')
 $zip = Join-Path $stage 'payload.zip'
 New-Zip $payload $zip
-dotnet publish (Join-Path $PSScriptRoot 'installer\BotPlus.RT.Setup.csproj') -c Release -o (Join-Path $PSScriptRoot 'Выходные данные/Сборочные данные/dotnet/BotPlus.RT.Setup/publish') "-p:PayloadPath=$zip" -v minimal
+$wizard = Join-Path $stage 'wizard'
+dotnet publish (Join-Path $PSScriptRoot 'installer\BotPlus.RT.Setup.csproj') -c Release -r win-x64 --self-contained true -o $wizard "-p:PayloadPath=$zip" -v minimal
 if ($LASTEXITCODE -ne 0) { throw 'Installer publish failed.' }
+foreach ($file in 'BotPlus.RT.Setup.exe','BotPlus.RT.Setup.dll','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Windows.Forms.dll','System.Private.CoreLib.dll') {
+    if (!(Test-Path -LiteralPath (Join-Path $wizard $file))) { throw "Missing local installer runtime file: $file" }
+}
+$wizardZip = Join-Path $stage 'wizard.zip'
+New-Zip $wizard $wizardZip
 $setup = Join-Path $OutputDirectory "BotPlus.RT-$version-Setup.exe"
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Выходные данные/Сборочные данные/dotnet/BotPlus.RT.Setup/publish/BotPlus.RT.Setup.exe') -Destination $setup -Force
+$compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$versionFile = Join-Path $stage 'Version.cs'
+Set-Content -LiteralPath $versionFile -Encoding ASCII -Value ('[assembly:System.Reflection.AssemblyVersion("' + $version + '.0")]')
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/out:$setup" "/resource:$wizardZip,BotPlus.Wizard.zip" "/win32manifest:$PSScriptRoot\installer\app.manifest" "/win32icon:$PSScriptRoot\installer\setup.ico" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "$PSScriptRoot\installer\Bootstrap.cs" $versionFile
+if ($LASTEXITCODE -ne 0) { throw 'Installer bootstrapper build failed.' }
 
 # Self-check: the finished EXE must unpack its own payload with the installer code.
-$verify = Join-Path $stage 'verify'
-$check = Start-Process -FilePath $setup -ArgumentList ('"--verify-payload=' + $verify + '"') -Wait -PassThru -WindowStyle Hidden
+$verify = Join-Path $stage 'v'
+$check = Start-Process -FilePath $setup -ArgumentList ('--silent "--verify-payload=' + $verify + '"') -Wait -PassThru -WindowStyle Hidden
 if ($check.ExitCode -ne 0) { throw "Installer payload verification failed: $($check.ExitCode). See %LOCALAPPDATA%\BotPlus.RT\setup.log." }
 $unpacked = Get-Content -LiteralPath (Join-Path $verify 'release.json') -Raw | ConvertFrom-Json
 if ($unpacked.version -ne $version) { throw "Payload version $($unpacked.version) does not match $version." }

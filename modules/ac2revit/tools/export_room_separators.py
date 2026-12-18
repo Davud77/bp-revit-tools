@@ -36,12 +36,22 @@ def extract(manifest_path, project_path, out, allowed_missing=(), record_wall_di
     project = api.call('GetProjectInfo')
     if Path(project.get('projectPath', '')).resolve() != project_path.resolve():
         raise ValueError('Unexpected active Archicad project')
+    def scoped_ids(kind):
+        selected = manifest.get('source',{}).get('captureKinds')
+        if selected and (kind not in selected if kind in ('Wall','Column','Zone') else 'Zone' not in selected):
+            return []
+        ids = api.call('GetElementsByType', dict(elementType=kind))['elements']
+        if 'layerExcludedIdentities' in manifest and manifest['source'].get('layerCombination'):
+            from ac2r.layer_scope import partition_layers
+            ids, _ = partition_layers(api, ids, manifest['source']['layerCombination'])
+        return ids
+
     verified, missing_source, wall_differences = {}, {}, []
     allowed_missing = {g.upper() for g in allowed_missing}
     # A 2D supplement must belong to the same physical model and source zones.
     for kind in ('Wall', 'Column', 'Zone'):
         expected = {e['sourceGuid'].upper(): e for e in manifest['elements'] if e['kind'] == kind}
-        ids = api.call('GetElementsByType', {'elementType': kind})['elements']
+        ids = scoped_ids(kind)
         actual_ids = [i['elementId']['guid'].upper() for i in ids]
         missing=set(expected)-set(actual_ids)
         if len(set(actual_ids)) != len(actual_ids) or set(actual_ids)-set(expected) or not missing <= allowed_missing:
@@ -60,7 +70,7 @@ def extract(manifest_path, project_path, out, allowed_missing=(), record_wall_di
         print('Verified source:', kind, len(ids), flush=True)
     rows, inventory, flags, circle_guids = [], {}, {}, set()
     for kind in ('Line', 'PolyLine', 'Arc', 'Circle', 'Spline'):
-        ids = api.call('GetElementsByType', {'elementType': kind})['elements']
+        ids = scoped_ids(kind)
         inventory[kind] = len(ids)
         if kind=='Circle':circle_guids={i['elementId']['guid'].upper() for i in ids}
         print('2D inventory:', kind, len(ids), flush=True)

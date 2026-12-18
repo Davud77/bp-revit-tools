@@ -13,7 +13,7 @@ import sys
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'exporter'))
 from source_ifc import SourceIfcIndex
-from ifc_styles import StyleAccumulator, styles_of_shape
+from ifc_styles import StyleAccumulator
 from ac2r.jsonio import file_sha256, write_json
 from ifc_coordinates import infer_frame, apply_frame
 
@@ -29,6 +29,19 @@ def body_products(obj,seen=None,source_owner=None,owner_key=None):
     children=[child for rel in getattr(obj,'IsDecomposedBy',[]) for child in rel.RelatedObjects if child.is_a('IfcProduct')]
     if not children:raise ValueError('No body or decomposed column bodies')
     return [body for child in children for body in body_products(child,seen,source_owner,owner_key)]
+
+
+def beam_material(details, manifest):
+    direct=details.get('buildingMaterialId',{}).get('guid','')
+    if direct:return direct
+    profile=details.get('profileId',{}).get('guid','').upper()
+    keys=set(manifest.get('profileMaterials',{}).get(profile,[]))
+    return next(iter(keys)) if len(keys)==1 else ''
+
+
+def closed_mesh(triangles):
+    edges=collections.Counter(tuple(sorted((int(i),int(j)))) for f in triangles for i,j in zip(f,(f[1],f[2],f[0])))
+    return bool(edges) and all(v==2 for v in edges.values())
 
 
 def prepare(manifest_path,ifc_path,out,kind='Column',keys=None,ifc_model=None,frame=None,manifest=None,identities=None,ifc_sha=None,meshes=None):
@@ -48,23 +61,39 @@ def prepare(manifest_path,ifc_path,out,kind='Column',keys=None,ifc_model=None,fr
         try:
             matches=identities.matches(e)
             if len(matches)!=1:raise ValueError('IFC Tag match missing/ambiguous')
-            obj=matches[0];vertices,faces,parts,cursor=[],[],[],0;styles=StyleAccumulator()
+            obj=matches[0];vertices,faces,parts,cursor=[],[],[],0;styles=StyleAccumulator(model)
             for part in body_products(obj,source_owner=identities.source_guid,owner_key=key.upper()):
+                shape=None
                 if meshes is not None and part.id() in meshes:
                     raw_points,triangles=meshes[part.id()][:2]
-                    if len(meshes[part.id()])>2:styles.add_computed(*meshes[part.id()][2])
-                    else:styles.add_computed([],[-1]*len(triangles))
                 else:
                     shape=ifcopenshell.geom.create_shape(settings,part)
                     raw_points=np.array(shape.geometry.verts).reshape(-1,3);triangles=np.array(shape.geometry.faces,dtype=int).reshape(-1,3)
-                    styles.add(shape.geometry,len(triangles))
+                closed=closed_mesh(triangles)
+                if kind=='Beam' and not closed:
+                    # Retessellate the original IFC, never stitch or fill a mesh.
+                    try:
+                        fine=ifcopenshell.geom.settings()
+                        fine.set('use-world-coords',True);fine.set('mesher-linear-deflection',0.00025)
+                        fine.set('precision',1e-6)
+                        candidate=ifcopenshell.geom.create_shape(fine,part)
+                        pts=np.array(candidate.geometry.verts).reshape(-1,3)
+                        tris=np.array(candidate.geometry.faces,dtype=int).reshape(-1,3)
+                        if closed_mesh(tris) and np.isfinite(pts).all() and all(
+                                np.allclose(fn(pts,axis=0),fn(raw_points,axis=0),rtol=0,atol=1e-4) for fn in (np.min,np.max)):
+                            raw_points,triangles,shape,closed=pts,tris,candidate,True
+                            check.setdefault('finePrecisionParts',[]).append(part.id())
+                    except (RuntimeError,ValueError,TypeError) as error:
+                        check['finePrecisionError']=str(error)
+                if shape is not None:styles.add(shape.geometry,len(triangles))
+                elif len(meshes[part.id()])>2:styles.add_computed(*meshes[part.id()][2])
+                else:styles.add_computed([],[-1]*len(triangles))
                 points=apply_frame(raw_points,frame)
                 if len(points)==0 or len(triangles)==0 or not np.isfinite(points).all():raise ValueError('Empty/nonfinite body')
                 tri=points[triangles]-points[0]
                 volume=abs(float(np.einsum('ij,ij->i',tri[:,0],np.cross(tri[:,1],tri[:,2])).sum()/6))
-                edges=collections.Counter(tuple(sorted((int(i),int(j)))) for f in triangles for i,j in zip(f,np.roll(f,-1)))
                 parts.append({'ifcStepId':part.id(),'firstFace':sum(len(f) for f in faces),'faceCount':len(triangles),
-                              'closedEdgeCheck':all(v==2 for v in edges.values()),'approximateVolumeM3':volume})
+                              'closedEdgeCheck':closed,'approximateVolumeM3':volume})
                 vertices.append(points);faces.append(triangles+cursor);cursor+=len(points)
             points=np.concatenate(vertices);triangles=np.concatenate(faces)
             row={'sourceGuid':key,'ifcGlobalId':obj.GlobalId,'kind':kind,'levelKey':e['levelKey'],'mark':e['mark'],
@@ -74,6 +103,7 @@ def prepare(manifest_path,ifc_path,out,kind='Column',keys=None,ifc_model=None,fr
                  'ifcClass':obj.is_a(),
                  'rawSource':e['raw'],'representation':'tessellatedNetIFC',
                  'materialKey':d.get('buildingMaterialId',{}).get('guid','')}
+            if kind=='Beam':row['materialKey']=beam_material(d,m)
             styles.apply(row)
             rows.append(row);check.update(status='extracted',ifcGlobalId=obj.GlobalId,parts=len(parts),triangles=len(triangles),
                                           allPartsClosed=all(p['closedEdgeCheck'] for p in parts))

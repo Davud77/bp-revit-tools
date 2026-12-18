@@ -14,7 +14,7 @@ public static class SurfacePaintStage
 {
     sealed record Job(string Key, Element Element, string Kind, (string Role, string Surface)[] Overrides);
 
-    public static Report Run(Document doc, Manifest manifest, string project, Action<string, int, int>? progress = null)
+    public static Report Run(Document doc, Manifest manifest, string project, Action<string, int, int>? progress = null, ImportSelection? selection = null)
     {
         var report = new Report { ProjectId = project, Mode = "surfacePaint" };
         var surfaces = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
@@ -24,6 +24,7 @@ public static class SurfacePaintStage
         var jobs = new List<Job>();
         foreach (var e in manifest.Elements)
         {
+            if (selection!=null && !selection.Includes(e.Kind)) continue;
             if (e.Kind is not ("Wall" or "Slab" or "Roof")) continue;
             if (e.Raw.ValueKind != JsonValueKind.Object || !e.Raw.TryGetProperty("details", out var details)) continue;
             if (!index.TryGetValue(e.SourceGuid, out var element)) continue;
@@ -58,7 +59,14 @@ public static class SurfacePaintStage
                         if (!faces.TryGetValue(role, out var list) || list.Count == 0) { failed++; report.Add(job.Key, "SurfacePaint", "notice", "Side " + role + " has no face to paint"); continue; }
                         foreach (var face in list)
                         {
-                            try { paintClock.Start(); doc.Paint(job.Element.Id, face, materials[surface]); paintClock.Stop(); painted++; }
+                            try {
+                                if(doc.IsPainted(job.Element.Id,face))
+                                {
+                                    if(doc.GetPaintedMaterial(job.Element.Id,face)!=materials[surface])
+                                        report.Add(job.Key,"SurfacePaint","conflict","Сохранена существующая окраска грани "+role);
+                                    continue;
+                                }
+                                paintClock.Start(); doc.Paint(job.Element.Id, face, materials[surface]); paintClock.Stop(); painted++; }
                             catch (Exception ex) { failed++; if (failed <= 50) report.Add(job.Key, "SurfacePaint", "notice", "Face of side " + role + " cannot be painted: " + ex.Message); }
                         }
                     }

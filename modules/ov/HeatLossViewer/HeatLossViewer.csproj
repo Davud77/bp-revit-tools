@@ -42,6 +42,7 @@
     <EmbeddedResource Include="Viewer\RadiatorSelection.js" />
     <EmbeddedResource Include="Viewer\RadiatorUI.js" />
     <EmbeddedResource Include="Viewer\RadiatorCatalog.json" />
+    <EmbeddedResource Include="Viewer\Vendor\*" />
   </ItemGroup>
   <Target Name="CheckRevitApi" BeforeTargets="ResolveAssemblyReferences">
     <Error Condition="!Exists('$(RevitInstallDir)\RevitAPI.dll')" Text="Revit 2026 API not found. Set -p:RevitInstallDir=path-to-Revit-2026." />
@@ -51,4 +52,5 @@
     <Compile Include="../../../src/Shared/BotPlusUi.cs" Link="Shared/BotPlusUi.cs" />
     <Compile Include="../../../src/Shared/FillHandle.cs" Link="Shared/FillHandle.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../../../src/Shared/OutputPaths.cs" Link="Shared/OutputPaths.cs" /></ItemGroup>
 </Project>

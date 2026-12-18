@@ -56,7 +56,7 @@ public sealed class LightingGridCommand : EomCommand
         {
             if (roomBox.SelectedItem is Choice<RoomRef> choice)
             {
-                double saved = stored.GetValueOrDefault(choice.Value.Key)?.MountM ?? 0;
+                double saved = choice.Value.Stored(stored)?.MountM ?? 0;
                 height.Text = (saved > 0 ? saved : choice.Value.Geometry().HeightM).ToString("0.###");
             }
             UpdateCount();

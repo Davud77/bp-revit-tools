@@ -86,12 +86,26 @@ def normalize(snapshot, project_id):
                     raise ValueError('Linear dimension witness data unavailable')
                 witnesses = data['witnessPoints']
                 owners = [guid(w.get('baseElementId')) for w in witnesses]
-                if len(witnesses) < 2 or any(not owner for owner in owners):
-                    raise ValueError('Native dimensions require associative source elements for every witness')
-                e['payload'] = {'direction': point(data['direction'], 0), 'linePosition': point(data['dimensionLinePosition'], 0),
-                                'witnesses': [dict(w, sourceGuid=owner, coordinate=point(w['coordinate'], 0)) for w, owner in zip(witnesses, owners)]}
+                fixed = (not any(owners) and all(w.get('witnessForm') == 'Fix' and w.get('nodeType') == 0
+                                                and not w.get('baseElementId') for w in witnesses))
+                if len(witnesses) < 2 or (not fixed and not all(owners)):
+                    raise ValueError('Dimension needs explicit fixed witnesses or an associative source element for every witness')
+                direction = point(data['direction'], 0)
+                coordinates = [point(w['coordinate'], 0) for w in witnesses]
+                if fixed:
+                    norm = math.hypot(direction['x'], direction['y'])
+                    values = [float(w['dimensionValue']) for w in witnesses]
+                    if norm < 1e-9 or not all(math.isfinite(v) for v in values) or abs(values[0]) > 0.001:
+                        raise ValueError('Fixed dimensions are not a verified linear distance chain')
+                    positions = [(p['x']*direction['x'] + p['y']*direction['y'])/norm for p in coordinates]
+                    if any(b-a < 1e-6 or abs(b-a-v) > 0.001 for a,b,v in zip(positions,positions[1:],values[1:])):
+                        raise ValueError('Fixed dimensions are not a verified linear distance chain')
+                e['payload'] = {'direction': direction, 'linePosition': point(data['dimensionLinePosition'], 0),
+                                'witnesses': [dict(w, sourceGuid=owner, coordinate=coordinate) for w,owner,coordinate in zip(witnesses,owners,coordinates)]}
+                if fixed:
+                    e['payload']['fixedWitnesses'] = True
                 grid_keys={a['sourceGuid'] for a in snapshot.get('dimensionAnchors',[])}
-                e['dependencies'] = list(dict.fromkeys(owner for owner in owners if owner not in grid_keys))
+                e['dependencies'] = list(dict.fromkeys(owner for owner in owners if owner and owner not in grid_keys))
                 e['status'] = 'ready'
             elif kind == 'Wall':
                 if d.get('geometryType') not in ('Straight', None) or d.get('profileType', 'Normal') != 'Normal':
@@ -222,11 +236,20 @@ def normalize(snapshot, project_id):
               'levels': levels, 'materials': materials,
               'dimensionAnchors': snapshot.get('dimensionAnchors', []),
               'surfaces': snapshot.get('attributes', {}).get('Surface', {}).get('details', []),
+              'profileMaterials': {guid(p['attributeId']): sorted({guid(s.get('buildingMaterialId')) for s in p['skins']})
+                                   for p in snapshot.get('attributes', {}).get('Profile', {}).get('details', [])
+                                   if guid(p.get('attributeId')) and p.get('skins')},
               'fills': snapshot.get('attributes', {}).get('Fill', {}).get('details', []),
               'penTables': snapshot.get('attributes', {}).get('PenTable', {}).get('details', []),
               'types': list(types.values()),
               'elements': elements, 'issues': issues,
               'propertyDefinitions': snapshot.get('propertyDefinitions', {}),
               'classificationSystems': snapshot.get('classificationSystems', {})}
+    if snapshot.get('layerCombination'):
+        result['source']['layerCombination'] = snapshot['layerCombination']
+    if snapshot.get('captureKinds'):
+        result['source']['captureKinds'] = snapshot['captureKinds']
+    if snapshot.get('fastLayers'):
+        result['layerExcludedIdentities'] = snapshot.get('layerExcludedIdentities', [])
     result['manifestHash'] = digest(result)
     return result

@@ -56,6 +56,66 @@ public static class RuntimeJobs
             var job = JsonSerializer.Deserialize<Job>(File.ReadAllText(sourceInbox), Json.Options) ?? throw new InvalidDataException("Empty runtime job");
             File.Move(sourceInbox, Path.Combine(Path.GetDirectoryName(sourceInbox)!, "job-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff")+".json"));
             resultPath = WorkspacePath(job.ResultPath);
+            if (job.Operation is "archicadRvtExactWallAudit" or "archicadRvtExactWallTrim")
+            {
+                string? template = job.Operation == "archicadRvtExactWallTrim" ? WorkspacePath(job.TemplatePath) : null;
+                var result = ExactReferenceWalls.Audit(ui, job.SourceRvt, job.ReferenceRvt,
+                    WorkspacePath(job.ManifestPath), WorkspacePath(job.ReportPath),
+                    (done, total) => File.WriteAllText(resultPath, JsonSerializer.Serialize(new { status = "running", done, total }, Json.Options)),
+                    template, job.WallIds.ToHashSet(), job.ExpectedPreview);
+                File.WriteAllText(resultPath, JsonSerializer.Serialize(result, Json.Options));
+                return;
+            }
+            if (job.Operation == "archicadRvtAudit")
+            {
+                var result = ArchicadRvtAudit.Run(ui, job.SourceRvt, job.ReferenceRvt, WorkspacePath(job.ReportPath));
+                File.WriteAllText(resultPath, JsonSerializer.Serialize(new { status = "complete", result, seconds = timer.Elapsed.TotalSeconds }, Json.Options));
+                return;
+            }
+            if (job.Operation == "evaluatedWallGeometryAudit")
+            {
+                string source = Path.GetFullPath(job.SourceRvt);
+                string wallManifestPath = WorkspacePath(job.ManifestPath);
+                string reportPath = WorkspacePath(job.ReportPath);
+                if (!source.EndsWith(".rvt", StringComparison.OrdinalIgnoreCase) || !File.Exists(source))
+                    throw new FileNotFoundException("Existing RVT required for wall geometry audit", source);
+                var document = ui.Application.OpenDocumentFile(source);
+                try
+                {
+                    var audit = EvaluatedWallStage.Run(document, Manifest.Load(wallManifestPath), wallManifestPath,
+                        Path.Combine(Path.GetDirectoryName(reportPath)!, "wall-geometry"), adjustJoins: true,
+                        voidTemplate: Path.Combine(ExchangeServices.Assets, "AC2R_Void.rft"),
+                        progress: (phase, done, total) => File.WriteAllText(resultPath,
+                            JsonSerializer.Serialize(new { status = "running", phase, done, total }, Json.Options)));
+                    audit.Save(reportPath);
+                }
+                finally { document.Close(false); }
+                File.WriteAllText(resultPath, JsonSerializer.Serialize(new { status = "complete", reportPath, seconds = timer.Elapsed.TotalSeconds }, Json.Options));
+                return;
+            }
+            if (job.Operation == "archicadRvtObject")
+            {
+                var result = ArchicadRvtAudit.TransferObject(ui, job.SourceRvt, job.ReferenceRvt,
+                    Manifest.Load(WorkspacePath(job.ManifestPath)), job.ReferenceElementId, job.ReferenceAnchorId,
+                    job.SourceGuid, job.AnchorSourceGuid, job.ExpectedPreview);
+                File.WriteAllText(resultPath, JsonSerializer.Serialize(result, Json.Options));
+                return;
+            }
+            if (job.Operation == "archicadRvtTerrain")
+            {
+                var result = ArchicadRvtAudit.TransferTerrain(ui, job.SourceRvt, job.ReferenceRvt,
+                    Manifest.Load(WorkspacePath(job.ManifestPath)), WorkspacePath(job.ReferenceGeometryPath), job.ExpectedPreview);
+                File.WriteAllText(resultPath, JsonSerializer.Serialize(result, Json.Options));
+                return;
+            }
+            if (job.Operation == "archicadRvtWallRepair")
+            {
+                var result = ArchicadRvtAudit.RepairWalls(ui, job.SourceRvt, WorkspacePath(job.ManifestPath),
+                    WorkspacePath(job.ReportPath), job.WallIds, job.ExpectedPreview,
+                    (done, total) => File.WriteAllText(resultPath, JsonSerializer.Serialize(new { status = "running", done, total }, Json.Options)));
+                File.WriteAllText(resultPath, JsonSerializer.Serialize(result, Json.Options));
+                return;
+            }
             if(job.Operation=="profileWallProbe")
             {
                 var probeDoc=ui.OpenAndActivateDocument(WorkspacePath(job.SourceRvt)).Document;
@@ -140,6 +200,17 @@ public static class RuntimeJobs
             {
                 var result=HatchValidation.Run(ui.Application,WorkspacePath(job.ManifestPath),WorkspacePath(job.TemplatePath),Path.GetDirectoryName(WorkspacePath(job.ReportPath))!,job.Limit);
                 File.WriteAllText(resultPath,JsonSerializer.Serialize(result,Json.Options));return;
+            }
+            if(job.Operation=="wallJunctionRepairCopy")
+            {
+                var output=WorkspacePath(job.OutputRvt);
+                File.Copy(WorkspacePath(job.SourceRvt),output,false);
+                var document=ui.OpenAndActivateDocument(output).Document;
+                var result=WallJunctionRepair.Run(document,WorkspacePath(job.ManifestPath),WorkspacePath(job.ReportPath),
+                    (done,total)=>File.WriteAllText(resultPath,JsonSerializer.Serialize(new{status="running",done,total},Json.Options)),job.Limit);
+                document.Save();
+                File.WriteAllText(resultPath,JsonSerializer.Serialize(new{status="complete",output,result,seconds=timer.Elapsed.TotalSeconds},Json.Options));
+                return;
             }
             if(job.Operation=="wallNetTrimCopy")
             {
@@ -709,6 +780,13 @@ public static class RuntimeJobs
         public string ReportPath { get; set; } = "";
         public string ResultPath { get; set; } = "";
         public string SourceRvt { get; set; } = "";
+        public string ReferenceRvt { get; set; } = "";
+        public long ReferenceElementId { get; set; }
+        public long ReferenceAnchorId { get; set; }
+        public long[] WallIds { get; set; } = [];
+        public string SourceGuid { get; set; } = "";
+        public string AnchorSourceGuid { get; set; } = "";
+        public string ExpectedPreview { get; set; } = "";
         public string MeshKeysPath { get; set; } = "";
         public string MeshManifestPath { get; set; } = "";
         public string ReferenceIFCPath { get; set; } = "";

@@ -49,9 +49,24 @@ def prism_check(details, vertices, faces, tolerance=0.001):
 def axis_curve(axis, placement, scale, frame=None):
     import numpy as np
     curve = axis.AxisCurve
-    if not curve.is_a('IfcPolyline'):
+    if curve.is_a('IfcPolyline'):
+        coords=[p.Coordinates for p in curve.Points]
+    elif curve.is_a('IfcIndexedPolyCurve'):
+        coords=curve.Points.CoordList
+        if curve.Segments:
+            order=[]
+            for segment in curve.Segments:
+                if not segment.is_a('IfcLineIndex'):raise ValueError('Curved grid segment')
+                indices=list(segment.wrappedValue)
+                if len(indices)<2 or any(i<1 or i>len(coords) for i in indices):
+                    raise ValueError('Invalid grid index')
+                if order and order[-1]!=indices[0]:raise ValueError('Disconnected grid segments')
+                order.extend(indices[1:] if order else indices)
+            coords=[coords[i-1] for i in order]
+    else:
         raise ValueError('Axis curve requires an arc/spline adapter: '+curve.is_a())
-    local = np.array([list(p.Coordinates)+( [0] if len(p.Coordinates)==2 else []) for p in curve.Points],dtype=float)
+    if len(coords)<2:raise ValueError('Empty axis')
+    local = np.array([list(p)+([0] if len(p)==2 else []) for p in coords],dtype=float)
     world = (np.c_[local,np.ones(len(local))] @ placement.T)[:,:3]*scale
     if frame is not None: world=apply_frame(world,frame)
     if len(world)<2 or not np.isfinite(world).all():raise ValueError('Empty/nonfinite axis')
@@ -60,8 +75,35 @@ def axis_curve(axis, placement, scale, frame=None):
     if length<=0.001 or abs(vector[2])>1e-6:raise ValueError('Short/nonhorizontal axis')
     if max(np.linalg.norm(np.cross(p-world[0],vector))/length for p in world)>1e-6:
         raise ValueError('Polyline axis is not straight')
+    if np.any(np.diff(world,axis=0)@vector<0):raise ValueError('Reversing polyline axis')
     if not axis.SameSense:world=world[::-1]
     return {'kind':'line','start':dict(zip('xyz',world[0].tolist())), 'end':dict(zip('xyz',world[-1].tolist()))}
+
+
+def scoped_grids(grids, identities, manifest, snapshot_path):
+    # IfcGrid aggregates axes and usually has no individual Archicad GUID.
+    # Require an exact visible layer for every representation of such a group.
+    visible={e['sourceGuid'].upper() for e in manifest['elements']}
+    combination=manifest['source']['layerCombination']
+    allowed=set()
+    if snapshot_path.is_file():
+        snapshot=json.loads(snapshot_path.read_text(encoding='utf-8'))
+        if snapshot.get('layerCombination')==combination:
+            headers=snapshot.get('attributes',{}).get('Layer',{}).get('headers',[])
+            counts=collections.Counter(h.get('name') for h in headers)
+            allowed={h['name'] for h in headers if h.get('index') in combination.get('visibleLayerIndices',[])
+                     and h.get('name','').strip() and counts[h['name']]==1}
+    result=[]
+    for grid in grids:
+        guid=identities.source_guid(grid)
+        if guid:
+            if guid in visible:result.append(grid)
+            continue
+        reps=getattr(getattr(grid,'Representation',None),'Representations',None) or []
+        layers=[{a.Name for a in (getattr(rep,'LayerAssignments',None) or [])} for rep in reps]
+        if layers and all(len(names)==1 and names<=allowed for names in layers):
+            result.append(grid)
+    return result
 
 
 def prepare(manifest_path, ifc_path, out, ifc_model=None, column_bodies_path=None, frame=None):
@@ -133,7 +175,11 @@ def prepare(manifest_path, ifc_path, out, ifc_model=None, column_bodies_path=Non
         except Exception as exc:row.update(status='deferred',reason=str(exc))
         checks.append(row)
         if (n+1)%100==0:print('Column checks',n+1,'/',len(columns),flush=True)
-    for grid in model.by_type('IfcGrid'):
+    grids = model.by_type('IfcGrid')
+    if manifest['source'].get('layerCombination'):
+        grids = scoped_grids(grids,identities,manifest,manifest_path.with_name('snapshot.json'))
+        print('Группы осей IFC с подтверждённым исходным слоем:', len(grids), flush=True)
+    for grid in grids:
         placement=ifcopenshell.util.placement.get_local_placement(grid.ObjectPlacement)
         for group in ('UAxes','VAxes','WAxes'):
             for index,axis in enumerate(getattr(grid,group,None) or []):

@@ -37,6 +37,32 @@ class SessionTests(unittest.TestCase):
         (folder/'source/model.ifc').write_bytes(b' '*1100+(b'END-ISO-10303-21;' if ifc_end else b''))
         return folder,state
 
+    def test_metadata_resume_checks_project_and_geometry_before_replay(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            folder,state=self.saved_session(root,complete=False)
+            (folder/'source/model.ifc').unlink()
+            (folder/'source/raw').mkdir()
+            (folder/'source/snapshot.json').write_text('{}')
+            state.update(status='failed',phase='json-export',exportMode='combined')
+            (folder/'session.json').write_text(json.dumps(state))
+            args=argparse.Namespace(session=folder,port=19723)
+            with patch.object(session,'ROOT',root),patch.object(session,'probe') as probe,patch.object(session,'verify_source_geometry') as verify,patch('ac2r.export.resume_metadata') as resume:
+                probe.return_value=dict(projectId='other')
+                with self.assertRaisesRegex(ValueError,'PLN'):session._continue_session(args)
+                verify.assert_not_called()
+                resume.assert_not_called()
+                probe.return_value=state
+                verify.side_effect=ValueError('changed model')
+                with self.assertRaisesRegex(ValueError,'changed model'):session._continue_session(args)
+                resume.assert_not_called()
+                verify.side_effect=None
+                verify.return_value=dict(projectId='wanted')
+                resume.side_effect=ConnectionRefusedError()
+                with self.assertRaises(ConnectionRefusedError):session._continue_session(args)
+                resume.assert_called_once()
+                self.assertFalse((folder.parent/'last-completed.json').exists())
+
     def test_resume_rejects_incomplete_json_before_any_api_call(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);folder,_=self.saved_session(root,complete=False)

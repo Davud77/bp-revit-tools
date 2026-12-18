@@ -30,7 +30,7 @@ public static class ExtrudedColumnReplacer
         public List<Part> Parts {get;set;}=[];
         public JsonElement RawSource {get;set;}
     }
-    public static Report Run(Document doc,string planPath,string template,string folder,Action<string,int,int>? progress=null)
+    public static Report Run(Document doc,string planPath,string template,string folder,Action<string,int,int>? progress=null,IReadOnlyDictionary<string,string>? singleMaterial=null)
     {
         using var json=JsonDocument.Parse(File.ReadAllText(planPath));var root=json.RootElement;
         string project=root.GetProperty("projectId").GetString()!;
@@ -89,9 +89,22 @@ public static class ExtrudedColumnReplacer
                     double top=origin.Z-level.Elevation+Geometry.Feet(column.Height);
                     Set(instance,BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM,top);
                     ElementTransformUtils.RotateElement(doc,instance.Id,Line.CreateBound(origin,origin+XYZ.BasisZ),column.Angle);
+                    doc.Regenerate();
                     for(int i=0;i<column.Parts.Count;i++)
-                        if(!string.IsNullOrEmpty(column.Parts[i].MaterialKey) && index.GetValueOrDefault("material:"+column.Parts[i].MaterialKey.ToUpperInvariant()) is Material material)
-                            instance.LookupParameter("AC2R_Material_"+i)?.Set(material.Id);
+                    {
+                        string key=column.Parts[i].MaterialKey;
+                        if(string.IsNullOrEmpty(key))key=singleMaterial?.GetValueOrDefault(column.SourceGuid)??"";
+                        if(key.Length>0 && index.GetValueOrDefault("material:"+key.ToUpperInvariant()) is Material material)
+                        {
+                            var parameter=instance.LookupParameter("AC2R_Material_"+i);
+                            if(column.Parts.Count==1 && instance.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM) is { IsReadOnly:false } structural && structural.AsElementId()!=material.Id)
+                                structural.Set(material.Id);
+                            if(parameter is { IsReadOnly:false } && parameter.AsElementId()!=material.Id)parameter.Set(material.Id);
+                            if(parameter==null || parameter.AsElementId()!=material.Id)
+                                report.Add(column.SourceGuid,"ColumnMaterial","partial","Не подтверждён материал части профиля "+i);
+                        }
+                    }
+                    StructureGeometry.DetachAutomaticJoins(doc,instance);
                     doc.Regenerate();Verify(instance,column,0);
                     if(!flexChecked)
                     {

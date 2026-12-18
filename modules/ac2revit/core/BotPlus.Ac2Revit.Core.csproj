@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>2.1.14</Version>
+    <DefineConstants>$(DefineConstants);BOTPLUS_CORE</DefineConstants>
+
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../src/Shared/BotPlusUi.cs;../../../src/Shared/OutputPaths.cs" />
+    <Compile Include="../revit/Ac2Revit/GlobalUsings.cs;../revit/Ac2Revit/Contract.cs;../revit/Ac2Revit/SessionPaths.cs;../revit/Ac2Revit/ImportSelection.cs;../revit/Ac2Revit/ExchangeServices.cs;../revit/Ac2Revit/ExchangeWindow.cs;../revit/Ac2Revit/RibbonIcons.cs" />
+    <InternalsVisibleTo Include="Ac2Revit" />
+    <InternalsVisibleTo Include="BotPlus.Launcher" />
+  </ItemGroup>
+</Project>

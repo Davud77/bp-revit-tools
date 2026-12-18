@@ -57,6 +57,7 @@
   "referenceScale": 100,
   "portable": {
     "Изоляция 01": {
+      "preferSourceVector": true,
       "native": [
         "Изоляция - Жесткая",
         "Треугольники"
@@ -64,6 +65,7 @@
       "fallback": "insulation"
     },
     "Изоляция 02": {
+      "preferSourceVector": true,
       "native": [
         "Изоляция - Жесткая",
         "Треугольники"
@@ -71,6 +73,7 @@
       "fallback": "insulation"
     },
     "Изоляция 03": {
+      "preferSourceVector": true,
       "native": [
         "Изоляция - Жесткая",
         "Треугольники"
@@ -78,6 +81,7 @@
       "fallback": "insulation"
     },
     "Изоляция 04": {
+      "preferSourceVector": true,
       "native": [
         "Изоляция - Жесткая",
         "Треугольники"

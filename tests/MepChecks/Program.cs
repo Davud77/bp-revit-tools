@@ -274,6 +274,16 @@ var older = EngineeringRuleSet.FromJson("""{"Version":2,"Rules":[]}""");
 Check(!older.SystemNames.Enabled && older.SystemNames.Rules.Count == SystemNameSettings.Defaults().Count, "Older projects: off, defaults ready");
 var fresh = new SystemNameSettings { Enabled = true };
 string? Fresh(string t) => EngineeringRulesPolicy.SystemName(fresh, [(t, SystemDomain.Pipe)]);
+Check(Fresh("ADSK_Водопровод_В1.1") == "В1.1 - Внутренний хозяйственно-питьевой водопровод (коммерция)"
+    && Fresh("ADSK_Канализация_К1.1") == "К1.1 - Внутренняя бытовая канализация (коммерция)"
+    && Fresh("ADSK_Водопровод_Т3.1") == "Т3.1,Т4.1 - Внутренний водопровод горячей воды, подающий и циркуляционный (коммерция)"
+    && Fresh("ADSK_Водопровод_Т4.1") == Fresh("Т3.1"), "Commercial water and sewerage");
+Check(Fresh("ADSK_Канализация_К2Д") == "К2Д - Напорная дренажная канализация условно-чистых вод"
+    && Fresh("ADSK_Канализация_К2н") == "К2н - Напорная дождевая канализация", "Pressure drainage and stormwater");
+var revision2 = EngineeringRuleSet.FromJson("""{"SystemNames":{"DefaultsVersion":2,"Enabled":true,"Rules":[{"Types":["Т3.1"],"Name":"Моя ГВС"},{"Types":["К2Д"],"Name":"Дренаж"}]}}""").SystemNames;
+Check(revision2.Rules.Count == 5 && revision2.Rules[0].Name == "Моя ГВС" && revision2.Rules[0].Types.Contains("Т4.1")
+    && revision2.Rules[1].Name == "Дренаж" && revision2.Rules.Any(r => r.Types.Contains("К2н"))
+    && !revision2.AddNewDefaults(), "Revision 2 gets only missing additions once, preserving custom names");
 Check(Fresh("ADSK_Отопление_Т11")!.StartsWith("Т11,Т21 - ") && Fresh("ADSK_Отопление_Т21") == Fresh("ADSK_Отопление_Т11"), "Heating Т11/Т21");
 Check(Fresh("ADSK_Теплоснабжение_Т1")!.StartsWith("Т1,Т2 - Теплоснабжение") && Fresh("ADSK_Холодоснабжение_Х2")!.StartsWith("Х1,Х2 - ")
     && Fresh("ADSK_Кондиционирование_Х4")!.StartsWith("Х3,Х4 - ") && Fresh("ADSK_Кондиционирование_Х5")!.StartsWith("Х5 - "), "Heat supply, chilled water, conditioning");
@@ -316,6 +326,23 @@ var points = new List<V3> { new(0, 0, 10), new(5, 0, 0) };
 Check(MepGeometry.Nearest(points, new V3(0.5, 0, 0), z) == 0, "Depth along view direction ignored (plan click)");
 Check(MepGeometry.Nearest(points, new V3(0.5, 0, 0), null) == 1, "3D distance without view");
 Check(MepGeometry.Nearest([], x, null) == -1, "No candidates");
+Check(MepGeometry.Nearest([x * 500, x * 107.76 + y * 36.88, x * 757], x * 120 + y * 55, z) == 1,
+    "Off-centre click selects the nearby nozzle");
+var pipeRun = MepGeometry.PipeRun<int>(1, 9, id => id switch
+{
+    1 => (true, true, new[] { 2 }),
+    2 => (true, true, new[] { 1, 3 }),
+    3 => (false, true, new[] { 2, 4 }),
+    4 => (true, true, new[] { 3, 5 }),
+    5 => (false, false, new[] { 4, 6, 7 }),
+    _ => throw new Exception("Crossed a tee or the fixed pump")
+});
+Check(pipeRun.Moving.SetEquals([1, 2]), "Move check valve and gate together, excluding the pipe and elbow");
+Check(pipeRun.Watched.SetEquals([1, 2, 3, 4, 5, 9]), "Monitor the pipe, elbow, tee and pump");
+var loopRun = MepGeometry.PipeRun<int>(1, 3, id => id == 3 ? throw new Exception("Reached target") :
+    (true, true, new[] { 1, 2, 3 }));
+Check(loopRun.Moving.SetEquals([1, 2]), "Loop terminates and never moves the target");
+Console.WriteLine("PASS connected accessory chain, branch boundary and fixed reference");
 Console.WriteLine("PASS nearest connector to the click in the view plane");
 
 Check(NearV(MepGeometry.ConnectedPipeFarEnd(x, x * 3, x * 5, -x, 0.01), x), "Coaxial extension keeps the far end fixed");

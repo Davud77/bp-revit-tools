@@ -28,6 +28,23 @@ class TerrainTests(unittest.TestCase):
         self.assertEqual(part['thickness'],3)
         self.assertTrue(all(p['z']==1 for p in part['vertices']))
 
+    def test_vertical_side_with_coordinate_noise_is_not_a_top_face(self):
+        g = body()
+        part = g['bodies'][0]
+        part['vertices'].extend([dict(x=0, y=1e-10, z=-2), dict(x=5, y=0, z=-2)])
+        part['polygons'].append({'vertexIds': [0, 1, 10, 9], 'surfaceId': {'guid': 'SIDE'}})
+        self.assertEqual([p['surfaceGuid'] for p in prepare(g)['parts']], ['MATERIAL'])
+
+    def test_nearly_planar_top_keeps_shared_vertex_heights(self):
+        positions = [(0, 0, 1), (1, 0, 1), (1, 1, 1.000005), (0, 1, 1),
+                     (2, 0, 1), (2, 1, 1)]
+        g = {'bodies': [{'vertices': [dict(zip(('x', 'y', 'z'), p)) for p in positions],
+                         'polygons': [{'vertexIds': ids, 'surfaceId': {'guid': 'M'}}
+                                      for ids in ([0, 1, 2, 3], [1, 4, 5, 2])]}]}
+        parts = prepare(g)['parts']
+        self.assertEqual(len(parts), 1)
+        self.assertEqual({(p['x'], p['y'], p['z']) for p in parts[0]['vertices']}, set(positions))
+
     def test_nonplanar_ngon_is_not_silently_flattened(self):
         g=body();g['bodies'][0]['vertices'][2]['z']=2
         with self.assertRaisesRegex(ValueError,'Non-planar'): prepare(g)

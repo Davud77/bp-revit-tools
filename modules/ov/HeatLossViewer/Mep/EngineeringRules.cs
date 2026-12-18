@@ -207,17 +207,20 @@ public sealed class SystemNameRule
 public sealed class SystemNameSettings : IJsonOnDeserializing
 {
     /// <summary>Revision of <see cref="Defaults"/>; stored rules of an older revision get the newly added default types once.</summary>
-    public const int CurrentDefaults = 2;
+    public const int CurrentDefaults = 3;
     public int DefaultsVersion { get; set; } = CurrentDefaults;
     void IJsonOnDeserializing.OnDeserializing() => DefaultsVersion = 0;
     public bool Enabled { get; set; }
     public string Target { get; set; } = EngineeringRulesPolicy.DefaultSystemTarget;
     public List<SystemNameRule> Rules { get; set; } = Defaults();
 
-    /// <summary>Designations of ГОСТ 21.601 for water, sewerage, fire fighting and heating; wording is editable.</summary>
-    public static List<SystemNameRule> Defaults()
+    public static List<SystemNameRule> Defaults() => [.. BaseDefaults(), .. Revision3Defaults()];
+
+    private static SystemNameRule R(string types, string name) =>
+        new() { Types = [.. types.Split(',')], Domain = SystemDomain.Pipe, Name = name };
+
+    private static List<SystemNameRule> BaseDefaults()
     {
-        SystemNameRule R(string types, string name) => new() { Types = [.. types.Split(',')], Domain = SystemDomain.Pipe, Name = name };
         return
         [
             R("В1,Холодное водоснабжение", "В1 - Внутренний хозяйственно-питьевой водопровод"),
@@ -240,6 +243,15 @@ public sealed class SystemNameSettings : IJsonOnDeserializing
         ];
     }
 
+    private static List<SystemNameRule> Revision3Defaults() =>
+    [
+        R("В1.1", "В1.1 - Внутренний хозяйственно-питьевой водопровод (коммерция)"),
+        R("Т3.1,Т4.1", "Т3.1,Т4.1 - Внутренний водопровод горячей воды, подающий и циркуляционный (коммерция)"),
+        R("К1.1", "К1.1 - Внутренняя бытовая канализация (коммерция)"),
+        R("К2д", "К2Д - Напорная дренажная канализация условно-чистых вод"),
+        R("К2н", "К2н - Напорная дождевая канализация")
+    ];
+
     /// <summary>
     /// Stored rules of an older defaults revision: default types that no rule mentions are added once — to the rule that already
     /// holds another type of the same default rule, otherwise as a new rule. Names written by the user are not changed.
@@ -247,16 +259,21 @@ public sealed class SystemNameSettings : IJsonOnDeserializing
     public bool AddNewDefaults()
     {
         if (DefaultsVersion >= CurrentDefaults) return false;
+        var additions = DefaultsVersion < 2 ? Defaults() : Revision3Defaults();
         DefaultsVersion = CurrentDefaults;
         bool changed = false;
         bool Known(string t) => Rules.Any(r => r.Types.Contains(t, StringComparer.CurrentCultureIgnoreCase));
-        foreach (var def in Defaults())
+        foreach (var def in additions)
         {
             var missing = def.Types.Where(t => !Known(t)).ToList();
             if (missing.Count == 0) continue;
             var host = Rules.FirstOrDefault(r => r.Domain == def.Domain && def.Types.Any(t => r.Types.Contains(t, StringComparer.CurrentCultureIgnoreCase)));
             if (host != null) host.Types.AddRange(missing);
-            else Rules.Add(def);
+            else
+            {
+                def.Types = missing;
+                Rules.Add(def);
+            }
             changed = true;
         }
         return changed;

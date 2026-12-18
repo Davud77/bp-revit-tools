@@ -49,6 +49,22 @@ class Dimensions(unittest.TestCase):
             d=next(e for e in normalize(s,PROJECT)['elements'] if e['kind']=='Dimension')
             self.assertEqual(d['status'],'unsupported');self.assertTrue(d['reason'])
 
+    def test_explicit_fixed_linear_chain_is_ready_but_ordinate_values_are_not(self):
+        source = snapshot()
+        dimension = data()
+        for witness in dimension['witnessPoints']:
+            witness.pop('baseElementId')
+            witness.update(witnessForm='Fix', nodeType=0)
+        source['elements'].append(dict(sourceGuid=DIM, type='Dimension', floorIndex=5, dimensionData=dimension))
+        result = next(e for e in normalize(source, PROJECT)['elements'] if e['kind'] == 'Dimension')
+        self.assertEqual(result['status'], 'ready')
+        self.assertTrue(result['payload']['fixedWitnesses'])
+        self.assertEqual(result['dependencies'], [])
+        dimension['witnessPoints'][0]['dimensionValue'] = 10
+        dimension['witnessPoints'][1]['dimensionValue'] = 15
+        result = next(e for e in normalize(source, PROJECT)['elements'] if e['kind'] == 'Dimension')
+        self.assertEqual(result['status'], 'unsupported')
+
     def test_positional_errors_remain_on_their_own_guid_and_capture_is_idempotent(self):
         ids=[dict(elementId=dict(guid=DIM)),dict(elementId=dict(guid=OTHER))]
         class Api:

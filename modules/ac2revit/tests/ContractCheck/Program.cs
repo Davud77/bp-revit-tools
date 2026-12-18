@@ -1,5 +1,60 @@
 using Ac2Revit;
 
+{
+    LayerRecord[] floor=[new(){Width=.1,MaterialKey="finish"},new(){Width=.18,MaterialKey="core"}];
+    LayerRecord[] wall=[new(){Width=.12,MaterialKey="brick"}];
+    var priority=new Dictionary<string,double>{{"brick",800},{"finish",210},{"core",999}};
+    bool Reverse(double depth)=>SourcePlanarGeometry.WallCutsFloor(floor,wall,priority,.28,-3.2,depth);
+    if(!Reverse(.1)||Reverse(.12)||Reverse(0))throw new Exception("Finish/core join ordering");
+    priority.Remove("finish");
+    if(Reverse(.1))throw new Exception("Unknown finish must not reverse a join");
+}
+
+{
+    foreach(double step in new[]{0.00000633,0.00006})
+    {
+        Point[] p=[new(){X=0,Y=2.44},new(){X=step,Y=2.43993154},new(){X=step,Y=2.8},
+            new(){X=4,Y=2.8},new(){X=4},new()];
+        var loop=p.Select((a,i)=>new Edge{Start=a,End=p[(i+1)%p.Length]}).ToList();
+        SourcePlanarGeometry.CleanSlabLoop(loop,.0008);
+        if(loop.Count!=(step<1e-5?4:6)||loop[^1].End!=loop[0].Start)throw new Exception("Slab step or seam");
+    }
+}
+if(args.Length==2 && args[0]=="--check-slabs")
+{
+    int count=0,repaired=0,shortEdges=0;
+    double maxDelta=0;
+    foreach(var slab in Manifest.Load(args[1]).Elements.Where(e=>e.Kind=="Slab"))
+    {
+        count++;bool changed=false;
+        foreach(var loop in slab.Payload.GetProperty("loops").Read<List<List<Edge>>>())
+        {
+            var before=SourcePlanarGeometry.SignedArea(loop);int size=loop.Count;
+            SourcePlanarGeometry.CleanSlabLoop(loop,.0008);
+            changed|=size!=loop.Count;
+            maxDelta=Math.Max(maxDelta,Math.Abs(before-SourcePlanarGeometry.SignedArea(loop)));
+            shortEdges+=loop.Count(e=>double.Hypot(e.Start.X-e.End.X,e.Start.Y-e.End.Y)<.0008);
+        }
+        if(changed)repaired++;
+    }
+    Console.WriteLine($"Slabs {count}, repaired {repaired}, short edges left {shortEdges}, maximum area change {maxDelta} m2");
+    if(shortEdges>0)throw new Exception("Unresolved short slab edges");
+    return;
+}
+
+{
+    var corners = new[] { new Point(), new Point { X = 3 }, new Point { X = 3, Y = 2 }, new Point { Y = 2 } };
+    var edges = corners.Select((start, i) => new Edge { Start = start, End = corners[(i + 1) % corners.Length] }).ToArray();
+    var zone = new ElementRecord { Payload = System.Text.Json.JsonSerializer.SerializeToElement(new { loops = new[] { edges } }) };
+    zone.Raw = System.Text.Json.JsonDocument.Parse("""{"details":{"isManual":true},"relations":{"zoneRelations":{"wallParts":[{"roomEdgeIndex":2}],"curtainWallSegmentParts":[{"roomEdgeIndex":4}]}}}""").RootElement;
+    if (!SourcePlanarGeometry.UnownedManualZoneEdges(zone).Select(e => e.Index).SequenceEqual([1, 3]))
+        throw new Exception("Only source edges without wall or curtain-wall owners can recover an open manual zone");
+    zone.Raw = System.Text.Json.JsonDocument.Parse("""{"details":{"isManual":true},"relations":{"zoneRelations":{"wallParts":[]}}}""").RootElement;
+    if (SourcePlanarGeometry.UnownedManualZoneEdges(zone).Count != 0)
+        throw new Exception("Missing source ownership data must not infer room separators");
+    Console.WriteLine("PASS open manual zones use only explicitly unowned source edges");
+}
+
 // Routine checkpoint saves at most once per interval; the first one is always taken.
 {
     var t0=new DateTime(2026,11,5,1,0,0,DateTimeKind.Utc);
@@ -94,8 +149,48 @@ foreach(string label in new[]{"1*","1*","Н*","Н*","A","a"})
 }
 if(gridNames.Count!=6)throw new Exception("Duplicate visible grid labels were lost");
 Console.WriteLine("PASS: repeated grid labels remain visually identical and internally unique");
+var frameStage=ImportSelection.ForStage(AssemblyMode.Frame,ImportSelection.KnownKinds);
+var enrichStage=ImportSelection.ForStage(AssemblyMode.Enrich,ImportSelection.KnownKinds);
+if(frameStage.Included.Overlaps(enrichStage.Included) || !frameStage.Included.Union(enrichStage.Included).ToHashSet().SetEquals(ImportSelection.KnownKinds))
+    throw new Exception("Staged assembly categories overlap or are missing");
+if(!frameStage.AllowsStage("openingsAndFillings") || frameStage.Includes("Door") || frameStage.AllowsStage("roomTags") ||
+    !enrichStage.Includes("Zone") || !enrichStage.Includes("Window") || enrichStage.AllowsStage("wallCompletion") ||
+    enrichStage.AllowsStage("evaluatedWallGeometry") || enrichStage.AllowsStage("serviceCuts") || enrichStage.AllowsStage("columnBodies"))
+    throw new Exception("Frame stage isolation failed");
+if(!ImportSelection.ForStage(AssemblyMode.Enrich,["Wall","Door"]).Included.SetEquals(["Door"]))throw new Exception("Existing wall rescheduled");
+foreach(var step in new[]{"prepareHatchMapping","hatchMapping","elementHatches","hatchAudit","surfacePaint"})
+    if(!frameStage.AllowsStage(step)||!enrichStage.AllowsStage(step))throw new Exception("Missing graphics stage "+step);
+if(!ImportSelection.ForStage(AssemblyMode.Frame,["Wall","Door"]).AllowsStage("openingsAndFillings")
+    || !ImportSelection.ForStage(AssemblyMode.Frame,["Wall","Window"]).AllowsStage("openingsAndFillings")
+    || ImportSelection.ForStage(AssemblyMode.Frame,["Grid"]).AllowsStage("hatchMapping")
+    || enrichStage.AllowsStage("wallRoofAttach"))throw new Exception("Staged cuts or host protection");
+Console.WriteLine("PASS both graphic passes, door/window cuts and existing wall protection");
+{
+    System.Text.Json.JsonElement Data(object value)=>System.Text.Json.JsonSerializer.SerializeToElement(value);
+    var input=new Manifest
+    {
+        Materials=new[]{"A","B","C","D","E"}.Select(guid=>Data(new{attributeId=new{guid}})).ToList(),
+        Types=[new TypeRecord{Key="W",Layers=[new(){MaterialKey="A"},new(){MaterialKey="B"}]}],
+        ProfileMaterials=new(){["P"]=["C"],["Q"]=["C","D"],["R"]=["A",""]},
+        Elements=[
+            new(){Kind="Wall",SourceGuid="w",Payload=Data(new{typeKey="W"})},
+            new(){Kind="Beam",SourceGuid="b",Raw=Data(new{details=new{profileId=new{guid="p"}}})},
+            new(){Kind="Column",SourceGuid="c",Raw=Data(new{details=new{profileId=new{guid="Q"}}})},
+            new(){Kind="Column",SourceGuid="missing",Raw=Data(new{details=new{profileId=new{guid="R"}}})},
+            new(){Kind="Slab",SourceGuid="s",Raw=Data(new{details=new{buildingMaterialId=new{attributeId=new{guid="B"}}}})},
+            new(){Kind="Roof",SourceGuid="r",Raw=Data(new{details=new{buildingMaterialId=new{guid="A"}}})},
+            new(){Kind="Morph",SourceGuid="m",Payload=Data(new{materialKey="E"})}]
+    };
+    var first=HatchScope.Build(input,frameStage);
+    var second=HatchScope.Build(input,enrichStage);
+    if(!first.Materials.SetEquals(["A","B","C","D"])||!second.Materials.SetEquals(["E"]) ||
+        first.SingleMaterial.Count!=2 ||first.SingleMaterial["b"]!="C"||first.SingleMaterial["s"]!="B")
+        throw new Exception("Material share, incomplete skins or multi-material profiles");
+    Console.WriteLine("PASS stage-specific material GUIDs and unambiguous profile assignments");
+}
 var slabScope=new ImportSelection(["Slab"]);
-if(!slabScope.AllowsStage("wallsSlabsMorphs") || slabScope.AllowsStage("wallCompletion") || slabScope.AllowsStage("wallJoinsAndRooms"))throw new Exception("Slab scope leaked into walls/rooms");
+if(!slabScope.AllowsStage("wallsSlabsMorphs") || slabScope.AllowsStage("wallCompletion") || slabScope.AllowsStage("evaluatedWallGeometry") || slabScope.AllowsStage("wallJoinsAndRooms"))throw new Exception("Slab scope leaked into walls/rooms");
+if(!new ImportSelection(["Wall"]).AllowsStage("evaluatedWallGeometry"))throw new Exception("Selected walls must receive evaluated geometry verification");
 if(!slabScope.IncludesType("Floor") || slabScope.IncludesType("Wall"))throw new Exception("Unselected host types leaked into resources");
 var windowScope=new ImportSelection(["Window"]);
 if(!windowScope.Includes("Wall") || windowScope.Includes("Door") || windowScope.Includes("Zone"))throw new Exception("Window dependencies differ from the declared scope");
@@ -213,6 +308,16 @@ Console.WriteLine("PASS monotonic stage progress, checkpoint reopen, explicit co
     if(first!="A2R_054_25_ДОО 120 мест Каспийск_01.rvt" || again!="A2R_054_25_ДОО 120 мест Каспийск_01_20261116-153000.rvt" || SessionPaths.OutputFileName("a:b*c",when,_=>false)!="A2R_a_b_c.rvt" || SessionPaths.OutputFileName("",when,_=>false)!="A2R_Archicad.rvt")
         throw new Exception("The imported model must be named A2R_<name of the Archicad file>");
     Console.WriteLine("PASS the imported model is named A2R_<name of the Archicad file>");
+}
+if(args.Length==3 && args[0]=="--check-hatches")
+{
+    var snapshot=Manifest.Load(args[1]);
+    var first=HatchScope.Build(snapshot,frameStage,args[1]);
+    var second=HatchScope.Build(snapshot,enrichStage,args[1]);
+    if(first.Materials.Overlaps(second.Materials))throw new Exception("Frame material rewrite");
+    File.WriteAllText(args[2],System.Text.Json.JsonSerializer.Serialize(new{frame=first.Materials,enrich=second.Materials,single=first.SingleMaterial},Json.Options));
+    Console.WriteLine($"PASS source scopes {first.Materials.Count}/{second.Materials.Count}");
+    return;
 }
 if(args.Length==0)return;
 

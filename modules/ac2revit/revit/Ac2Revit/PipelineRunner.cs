@@ -13,6 +13,7 @@ public static class PipelineRunner
         public string PipelineFormat {get;set;}="";
         public List<string>? ExportKinds {get;set;}
         public string SourceManifest {get;set;}="";
+        public string SourceManifestSha256 {get;set;}="";
         public string Mapping {get;set;}="";
         public string GridsManifest {get;set;}="";
         public string ColumnNativeManifest {get;set;}="";
@@ -49,12 +50,15 @@ public static class PipelineRunner
     {
         var plan=JsonSerializer.Deserialize<Plan>(File.ReadAllText(path),Json.Options)??throw new InvalidDataException("Empty pipeline");
         if(plan.PipelineFormat!="ac2r.pipeline/1")throw new InvalidDataException("Unsupported pipeline format");
+        var mode=selection?.Mode??AssemblyMode.Full;
+        if(mode!=AssemblyMode.Full && !plan.EnforceSourceSnapshot)
+            throw new InvalidDataException("Для поэтапной сборки требуется проверяемый экспорт JSON + IFC.");
         if(plan.ExportKinds!=null)
         {
             if(plan.ExportKinds.Count==0 || plan.ExportKinds.Any(k=>!ImportSelection.KnownKinds.Contains(k)))throw new InvalidDataException("Invalid export category scope");
             var allowed=plan.ExportKinds.ToHashSet(StringComparer.Ordinal);
             var requested=selection==null?allowed:selection.Requested.Where(allowed.Contains).ToHashSet();
-            selection=new ImportSelection(requested);
+            selection=mode==AssemblyMode.Full?new ImportSelection(requested):ImportSelection.ForStage(mode,allowed);
             selection.RestrictTo(allowed);
         }
         if(plan.ProfileColumnMode is not ("auto" or "native" or "ifc"))throw new InvalidDataException("Invalid profileColumnMode");
@@ -62,6 +66,18 @@ public static class PipelineRunner
         {
             if(string.IsNullOrWhiteSpace(value))throw new InvalidDataException("Missing required pipeline input");
             string full=Path.GetFullPath(value,Path.GetDirectoryName(path)!);
+            // Saved pipelines can point into a superseded installation. Only rebind
+            // packaged, versioned resources, never the project's JSON, IFC or user files.
+            var versions=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BotPlus.RT","Application","versions");
+            var parts=Path.GetRelativePath(versions,full).Split(Path.DirectorySeparatorChar);
+            if(parts.Length>=5 && Version.TryParse(parts[0],out _) && parts[1]=="modules" && parts[2]=="ac2revit")
+            {
+                if(parts.Length==5 && parts[3]=="config" && parts[4]=="hatch-analogues.ru.json")
+                    full=Path.Combine(ExchangeServices.Root,"config",parts[4]);
+                else if(parts.Length==7 && parts[3]=="dist" && parts[4]=="Revit2026" && parts[5]=="assets"
+                    && parts[6] is "AC2R_RectangularBeam.rfa" or "AC2R_RectangularColumn.rfa" or "AC2R_StructuralColumn.rft" or "AC2R_Void.rft")
+                    full=Path.Combine(ExchangeServices.Assets,parts[6]);
+            }
             if(!File.Exists(full))throw new FileNotFoundException("Pipeline input missing",full);return full;
         }
         var inputs=new[]{plan.SourceManifest,plan.Mapping,plan.GridsManifest,plan.ColumnNativeManifest,plan.ColumnNativeMapping,
@@ -78,16 +94,21 @@ public static class PipelineRunner
         if(plan.HatchMapping.Length>0 && plan.HatchRules.Length>0)throw new InvalidDataException("Choose a fixed hatch mapping or dynamic hatch rules, not both");
         string hatchMappingPath=plan.HatchMapping.Length>0?Resolve(plan.HatchMapping):"";
         var manifest=Manifest.Load(Resolve(plan.SourceManifest));string project=manifest.Source.ProjectId;
+        if(mode==AssemblyMode.Enrich)FrameLink.Verify(doc,project,path);
+        var hatchScope=HatchScope.Build(manifest,selection,Resolve(plan.SourceManifest));
+        var materialScope=mode==AssemblyMode.Full?null:hatchScope.Materials;
         var wallKeys=manifest.Elements.Where(e=>e.Kind=="Wall").Select(e=>e.SourceGuid).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Dictionary<string,long> WallIdentities()=>Storage.Index(doc,project).Where(p=>wallKeys.Contains(p.Key) && (p.Value is Wall or DirectShape)).ToDictionary(p=>p.Key,p=>p.Value.Id.Value,StringComparer.OrdinalIgnoreCase);
         var wallsBefore=WallIdentities();
         var config=ImportConfig.Load(Resolve(plan.Mapping));var report=new Report{ProjectId=project,Mode=preview?"pipelinePreview":"pipeline"};
-        string[] order=["resources","site","prepareHatchMapping","hatchMapping","grids","gridLabels","simpleColumns","columnBodies","profileColumns","columnCompletion","columnBehavior","wallsSlabsMorphs","wallCompletion","beamBodies","rectangularBeams","nativeCutBeams","openingsAndFillings","nativeTerrain","supplementalBodies","wallRoofAttach","roomSeparators","surfacePaint","wallJoinsAndRooms","roomBoundaryAudit","views","levelExtents","serviceCuts","elementHatches","nativeDimensions","roomSeparatorRecheck","separatorAudit","hatchAudit","sourceCoverage"];
+        string[] order=["resources","site","prepareHatchMapping","hatchMapping","grids","gridLabels","simpleColumns","columnBodies","profileColumns","columnCompletion","columnBehavior","wallsSlabsMorphs","wallCompletion","beamBodies","rectangularBeams","nativeCutBeams","openingsAndFillings","nativeTerrain","supplementalBodies","wallRoofAttach","roomSeparators","surfacePaint","wallJoinsAndRooms","roomBoundaryAudit","views","openZoneRecovery","roomTags","levelExtents","evaluatedWallGeometry","serviceCuts","elementHatches","nativeDimensions","roomSeparatorRecheck","separatorAudit","hatchAudit","sourceCoverage"];
         if(preview){foreach(var stage in order)report.Add(stage,"PipelineStage","planned");return report;}
         if(plan.EnforceSourceSnapshot)
         {
             using var sourceStream=File.OpenRead(Resolve(plan.SourceManifest));
             string manifestSha=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(sourceStream));
+            if(plan.SourceManifestSha256.Length>0 && !manifestSha.Equals(plan.SourceManifestSha256,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Список элементов выбранной комбинации изменился после подготовки импорта.");
             using var body=JsonDocument.Parse(File.ReadAllText(Resolve(plan.BeamBodies)));
             string referenceSha=body.RootElement.S("ifcSha256");
             if(body.RootElement.S("projectId")!=project || referenceSha.Length!=64)throw new InvalidDataException("Different session reference project");
@@ -115,6 +136,7 @@ public static class PipelineRunner
             }
             else
             {
+                if(mode==AssemblyMode.Enrich)throw new InvalidDataException("Отсутствует снимок исходного каркаса.");
                 if(manifest.Elements.Any(e=>index.ContainsKey(e.SourceGuid)))throw new InvalidDataException("В текущем проекте уже есть импорт Archicad без подтверждённого снимка этого сеанса. Выберите сборку в новом проекте Revit.");
                 using var t=new Transaction(doc,"Register Archicad exchange source snapshot");t.Start();
                 var storage=DataStorage.Create(doc);Storage.Tag(storage,project,key,hash,JsonSerializer.Serialize(new{manifestSha,referenceSha,frameSha},Json.Options));t.Commit();
@@ -122,13 +144,22 @@ public static class PipelineRunner
             report.Add(key,"SourceSnapshot","verified","Exact JSON/IFC snapshot guard; changed source requires a new project.");
         }
         Directory.CreateDirectory(output);progress?.Invoke("pipeline:start",0,order.Length);
-        if(!preview)ImportJournal.Register(doc,manifest,selection);
+        var overallSelection=mode==AssemblyMode.Enrich?new ImportSelection(plan.ExportKinds?.AsEnumerable()??ImportSelection.KnownKinds):selection;
+        if(mode==AssemblyMode.Enrich && plan.ExportKinds!=null)overallSelection!.RestrictTo(plan.ExportKinds);
+        if(!preview)ImportJournal.Register(doc,manifest,overallSelection);
         if(selection!=null)File.WriteAllText(Path.Combine(output,"import-selection.json"),JsonSerializer.Serialize(new{requested=selection.Requested.Order(),included=selection.Included.Order(),dependencies=selection.Included.Except(selection.Requested).Order()},Json.Options));
         void Stage(string name,Func<Report> action)
         {
             int stageIndex=Array.IndexOf(order,name);if(stageIndex<0)throw new InvalidOperationException("Не зарегистрирован этап: "+name);
             progress?.Invoke("pipeline:stage:"+name,stageIndex,order.Length);
-            if(selection!=null && !selection.AllowsStage(name)){report.Add(name,"PipelineStage","notSelected","Этап не выбран пользователем.");progress?.Invoke("pipeline:end:"+name,stageIndex+1,order.Length);return;}
+            if(selection!=null && !selection.AllowsStage(name))
+            {
+                bool preserveRoof=name=="wallRoofAttach" && mode==AssemblyMode.Enrich && selection.Includes("Roof") && wallKeys.Count>0;
+                report.Add(name,"PipelineStage",preserveRoof?"preserved":"notSelected",
+                    preserveRoof?"При донасыщении верх стен каркаса не меняется. Проверьте примыкания к новым кровлям.":
+                    mode==AssemblyMode.Full?"Этап вне выбранных категорий.":$"Этап вне состава сборки {mode}.");
+                progress?.Invoke("pipeline:end:"+name,stageIndex+1,order.Length);return;
+            }
             // Cache only physical stages, and only within this execution's
             // automatic reopen cycle. A later user invocation always rechecks
             // existing elements against the full source snapshot.
@@ -211,6 +242,7 @@ public static class PipelineRunner
                 r=new Importer(doc,manifest,config).Run(new HashSet<string>(),true,false);
             }
             finally{manifest.Types=originalTypes;}
+            if(mode==AssemblyMode.Enrich)return r;
             var visual=Manifest.Load(Resolve(plan.GridsManifest));if(visual.Surfaces.Count>0)MaterialGraphics.Apply(doc,visual,r);return r;
         });
         Stage("site",()=>SiteStage.Run(doc,manifest));
@@ -218,22 +250,29 @@ public static class PipelineRunner
         {
             var result=new Report{ProjectId=project,Mode="dynamicHatchMapping"};
             string folder=Path.Combine(output,"hatches");Directory.CreateDirectory(folder);
-            string inventory=Path.Combine(folder,"revit-catalog.json");HatchMappingStage.Inventory(doc,manifest,inventory);
+            string inventory=Path.Combine(folder,"revit-catalog.json");HatchMappingStage.Inventory(doc,manifest,inventory,materialScope);
             try
             {
                 ExchangeServices.Run("prepare_hatch_mapping.py",["--manifest",Resolve(plan.SourceManifest),"--target",inventory,
                     "--rules",Resolve(plan.HatchRules),"--out",folder,"--allow-unmapped"],line=>File.AppendAllText(Path.Combine(folder,"prepare.log"),line+Environment.NewLine));
                 hatchMappingPath=Path.Combine(folder,"hatch-mapping.json");
                 using var summary=JsonDocument.Parse(File.ReadAllText(Path.Combine(folder,"summary.json")));var s=summary.RootElement;
-                result.Add("hatch-coverage","HatchMapping",s.D("unmapped")==0?"verified":"partial",$"Mapped {s.D("mapped")}; unmapped {s.D("unmapped")}; see hatches/mapping-inventory.csv. No guessed replacements.");
+                result.Add("hatch-coverage","HatchMapping",s.D("unmapped")==0?"verified":"partial",$"Подобрано образцов для материалов — {s.D("mapped")}. Без соответствия — {s.D("unmapped")}. Подробности в hatches/mapping-inventory.csv.");
             }
             catch(Exception ex){result.Add("hatch-prepare","HatchMapping","partial","Штриховки не применены: "+ex.Message);}
             return result;
         });
-        if(hatchMappingPath.Length>0)Stage("hatchMapping",()=>HatchMappingStage.Run(doc,manifest,Resolve(plan.SourceManifest),hatchMappingPath,Path.Combine(output,"hatch-initial-audit.json")));
+        if(hatchMappingPath.Length>0)Stage("hatchMapping",()=>HatchMappingStage.Run(doc,manifest,Resolve(plan.SourceManifest),hatchMappingPath,Path.Combine(output,"hatch-initial-audit.json"),materialScope));
         Stage("grids",()=>ImportMissing(Resolve(plan.GridsManifest),new HashSet<string>{"Grid"},config));
         Stage("gridLabels",()=>GridLabelStage.Run(doc,Manifest.Load(Resolve(plan.GridsManifest))));
-        Stage("simpleColumns",()=>ImportMissing(Resolve(plan.ColumnNativeManifest),new HashSet<string>{"Column"},ImportConfig.Load(Resolve(plan.ColumnNativeMapping))));
+        Stage("simpleColumns",()=>
+        {
+            var columns=ImportConfig.Load(Resolve(plan.ColumnNativeMapping));
+            if(columns.AutomaticSimpleColumns && columns.ColumnFamilyFile.Length>0)
+                columns.ColumnFamilyFile=string.Equals(Path.GetFileName(columns.ColumnFamilyFile),"AC2R_RectangularColumn.rfa",StringComparison.OrdinalIgnoreCase)
+                    ?Path.Combine(ExchangeServices.Assets,"AC2R_RectangularColumn.rfa"):Resolve(columns.ColumnFamilyFile);
+            return ImportMissing(Resolve(plan.ColumnNativeManifest),new HashSet<string>{"Column"},columns);
+        });
         Stage("columnBodies",()=>
         {
             string input=MissingPlan(Resolve(plan.ColumnBodies),"elements","column-bodies");
@@ -242,6 +281,27 @@ public static class PipelineRunner
         Stage("profileColumns",()=>
         {
             string input=MissingPlan(Resolve(plan.ColumnExtrusions),"columns","profile-columns",true);
+            // Older exports omitted every validated prism, even if its RFA
+            // transaction later failed. Recover from the archived IFC bodies.
+            if(plan.ProfileColumnMode!="ifc")
+            {
+                var live=Storage.Index(doc,project);
+                using var simple=JsonDocument.Parse(File.ReadAllText(Resolve(plan.ColumnNativeManifest)));
+                using var fallback=JsonDocument.Parse(File.ReadAllText(input));
+                var prepared=fallback.RootElement.GetProperty("columns").EnumerateArray()
+                    .Select(row=>row.S("sourceGuid")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if(simple.RootElement.GetProperty("elements").EnumerateArray().Any(row=>row.S("kind")=="Column"
+                    && live.GetValueOrDefault(row.S("sourceGuid")) is DirectShape && !prepared.Contains(row.S("sourceGuid"))))
+                {
+                    string retry=Path.Combine(output,"column-retry-"+Guid.NewGuid().ToString("N")[..8]);
+                    try
+                    {
+                        ExchangeServices.Run("prepare_extruded_columns.py",["--reference",Resolve(plan.ColumnBodies),"--out",retry]);
+                        input=MissingPlan(Path.Combine(retry,"extrusions.json"),"columns","retry-columns",true);
+                    }
+                    catch(Exception ex){File.WriteAllText(Path.Combine(output,"column-retry-error.log"),ex.Message);}
+                }
+            }
             // Large native profile replacement crashed Revit's constraint solver
             // during a large import after private memory grew to 23 GB. Keep the already
             // verified IFC bodies rather than risking the complete import.
@@ -257,7 +317,7 @@ public static class PipelineRunner
                 }
                 return retained;
             }
-            return ExtrudedColumnReplacer.Run(doc,input,Resolve(plan.ColumnTemplate),Path.Combine(output,"column-families"),progress);
+            return ExtrudedColumnReplacer.Run(doc,input,Resolve(plan.ColumnTemplate),Path.Combine(output,"column-families"),progress,hatchScope.SingleMaterial);
         });
         Stage("columnCompletion",()=>NominalColumnStage.Run(doc,manifest,ImportConfig.Load(Resolve(plan.ColumnNativeMapping)),Path.Combine(output,"nominal-columns"),progress));
         if(plan.ColumnBehavior.Length>0)Stage("columnBehavior",()=>ColumnBehaviorStage.Run(doc,Resolve(plan.ColumnBehavior),project,Path.Combine(output,"column-behavior")));
@@ -315,14 +375,24 @@ public static class PipelineRunner
         });
         if(plan.NativeCutBeams)Stage("nativeCutBeams",()=>CutBeamReplacer.Run(doc,Resolve(plan.BeamBodies),Resolve(plan.BeamFamily),Resolve(plan.VoidTemplate),Path.Combine(output,"beam-void-families"),trialLimit,(n,total)=>
         {progress?.Invoke("nativeCutBeams",n,total);if(n%20==0)Checkpoints.Save(doc);}));
-        Stage("openingsAndFillings",()=>OpeningStage.Run(doc,Resolve(plan.OpeningsPlan),Resolve(plan.VoidTemplate),Path.Combine(output,"opening-families"),trialLimit,progress,selection?.Included));
+        Stage("openingsAndFillings",()=>OpeningStage.Run(doc,Resolve(plan.OpeningsPlan),Resolve(plan.VoidTemplate),Path.Combine(output,"opening-families"),trialLimit,progress,
+            mode==AssemblyMode.Frame?new[]{"Opening","Door","Window"}.Where(k=>plan.ExportKinds==null || plan.ExportKinds.Contains(k)).ToHashSet():selection?.Included,mode));
         Stage("nativeTerrain",()=>ImportMissing(Resolve(plan.SourceManifest),new HashSet<string>{"Mesh"},config));
-        if(plan.SupplementalBodiesPlan.Length>0)Stage("supplementalBodies",()=>SupplementalBodiesStage.Run(doc,Resolve(plan.SupplementalBodiesPlan),Path.Combine(output,"supplemental-inputs"),progress,selection?.Included));
+        if(plan.SupplementalBodiesPlan.Length>0 || (config.AllowPartial && (selection?.Includes("Mesh")??true)))
+            Stage("supplementalBodies",()=>
+            {
+                var result=plan.SupplementalBodiesPlan.Length>0
+                    ?SupplementalBodiesStage.Run(doc,Resolve(plan.SupplementalBodiesPlan),Path.Combine(output,"supplemental-inputs"),progress,selection?.Included)
+                    :new Report{ProjectId=project,Mode="supplementalBodies"};
+                if(config.AllowPartial && (selection?.Includes("Mesh")??true))
+                    result.Items.AddRange(TerrainSurfaceFallback.Run(doc,manifest,config).Items);
+                return result;
+            });
         Stage("wallRoofAttach",()=>WallRoofAttach.Run(doc,project,progress));
         if(plan.RoomSeparators.Length>0)Stage("roomSeparators",()=>RoomSeparatorStage.Run(doc,manifest,Resolve(plan.SourceManifest),Resolve(plan.RoomSeparators),Path.Combine(output,"room-separators"),progress));
         // Faces are painted before joins and rooms exist: with them in the model every commit recomputes them
         // (hours on a large project), and the paint survives the later joins.
-        Stage("surfacePaint",()=>SurfacePaintStage.Run(doc,manifest,project,progress));
+        Stage("surfacePaint",()=>SurfacePaintStage.Run(doc,manifest,project,progress,selection));
         // Spatial elements are deliberately rebuilt only after every physical
         // stage above has returned, including all native cuts and wall fillings.
         if(plan.RebuildRooms && trialLimit==0)
@@ -341,7 +411,7 @@ public static class PipelineRunner
                     // Revit can choose a different cleanup even with identical axes.
                     // ImportMissing never edits existing walls. When their source
                     // identities are unchanged, preserve the saved join geometry.
-                    if(!changed && !firstJoin)config.ConnectWalls=false;
+                    if(mode==AssemblyMode.Enrich || (!changed && !firstJoin))config.ConnectWalls=false;
                     var result=new Report{ProjectId=project,Mode="checkpointedSpatial"};
                     if(config.ConnectWalls)
                     {
@@ -356,7 +426,7 @@ public static class PipelineRunner
                         result.Items.AddRange(joins.Items);result.WallJoins.AddRange(joins.WallJoins);
                     }
                     if(connect && !changed && !firstJoin)result.Add("wall-topology","WallJoin","retained","No source wall instances created or replaced. Existing joins preserved; no new junction verification claimed.");
-                    if(connect && (changed || firstJoin))
+                    if(mode!=AssemblyMode.Enrich && connect && (changed || firstJoin))
                     {
                         using var stateTransaction=new Transaction(doc,"Record completed source wall join pass");stateTransaction.Start();
                         var state=Storage.Index(doc,project).GetValueOrDefault(joinState) as DataStorage??DataStorage.Create(doc);
@@ -378,6 +448,7 @@ public static class PipelineRunner
             if(plan.RoomAuditLimit>0 && (selection==null || selection.Includes("Zone")))RoomBoundaryAudit.Write(doc,manifest,spatial!,Path.Combine(output,"largest-room-boundaries.json"),plan.RoomAuditLimit,progress);
         }
         progress?.Invoke("pipeline:stage:views",Array.IndexOf(order,"views"),order.Length);
+        if(mode!=AssemblyMode.Enrich)
         using(var t=new Transaction(doc,"Complete import diagnostic view"))
         {
             t.Start();var view=new FilteredElementCollector(doc).OfClass(typeof(View3D)).Cast<View3D>().FirstOrDefault(v=>v.Name=="AC Complete Model");
@@ -390,6 +461,7 @@ public static class PipelineRunner
             }
             view.DisplayStyle=DisplayStyle.Shading;view.DetailLevel=ViewDetailLevel.Fine;t.Commit();
         }
+        if(mode!=AssemblyMode.Enrich)
         using(var t=new Transaction(doc,"Imported story plan views"))
         {
             t.Start();var index=Storage.Index(doc,project);
@@ -401,9 +473,16 @@ public static class PipelineRunner
             t.Commit();
         }
         progress?.Invoke("pipeline:end:views",Array.IndexOf(order,"views")+1,order.Length);
+        if(plan.RebuildRooms && trialLimit==0)
+        {
+            Stage("openZoneRecovery",()=>OpenZoneRecovery.Run(doc,manifest,config,report));
+            Stage("roomTags",()=>RoomTagStage.Run(doc,manifest));
+        }
         Stage("levelExtents",()=>LevelExtents.Run(doc,project,progress));
+        if(wallKeys.Count>0)Stage("evaluatedWallGeometry",()=>EvaluatedWallStage.Run(doc,manifest,Resolve(plan.SourceManifest),
+            Path.Combine(output,"wall-geometry"),config.ConnectWalls && trialLimit==0,Resolve(plan.VoidTemplate),progress));
         Stage("serviceCuts",()=>ServiceCutsStage.Run(doc,project));
-        if(plan.HatchRules.Length>0)Stage("elementHatches",()=>ElementHatchStage.PrepareAndRun(doc,manifest,Resolve(plan.SourceManifest),Resolve(plan.HatchRules),Path.Combine(output,"element-hatches"),selection));
+        if(plan.HatchRules.Length>0)Stage("elementHatches",()=>ElementHatchStage.PrepareAndRun(doc,manifest,Resolve(plan.SourceManifest),Resolve(plan.HatchRules),Path.Combine(output,"element-hatches"),selection,hatchScope.SingleMaterial,hatchMappingPath));
         Stage("nativeDimensions",()=>NativeDimensionStage.Run(doc,manifest,progress,ui));
         if(plan.RoomSeparators.Length>0 && (selection==null || selection.Includes("Zone")))
         {
@@ -423,14 +502,24 @@ public static class PipelineRunner
                 report.Add("separator-source-coverage","RoomSeparator","partial","Some source separator kinds remain unsupported; see source separator plan and stage report.");
         }
         progress?.Invoke("pipeline:stage:hatchAudit",Array.IndexOf(order,"hatchAudit"),order.Length);
-        if(hatchMappingPath.Length>0)HatchMappingStage.Audit(doc,manifest,Resolve(plan.SourceManifest),hatchMappingPath,Path.Combine(output,"hatch-final-audit.json"));
+        if(hatchMappingPath.Length>0 && (selection?.AllowsStage("hatchMapping")??true))
+        {
+            HatchMappingStage.Audit(doc,manifest,Resolve(plan.SourceManifest),hatchMappingPath,Path.Combine(output,"hatch-final-audit.json"),materialScope);
+            int verified=report.Items.Count(i=>i.Kind=="MaterialCutHatch" && i.Status is "updated" or "unchanged");
+            int missing=materialScope!=null?Math.Max(0,materialScope.Count-verified):
+                (plan.HatchRules.Length>0?Math.Max(0,manifest.Materials.Count-verified):0);
+            int unresolved=report.Items.Where(i=>i.Kind=="ElementHatch" && i.Status is "partial" or "missing" or "conflict" or "unmapped" or "unsupported")
+                .Select(i=>i.SourceKey).Distinct().Count();
+            report.Add("hatch-result","HatchMapping",missing>0 || unresolved>0 || report.Items.Any(i=>i.SourceKey=="hatch-coverage" && i.Status=="partial")?"partial":"verified",
+                $"Проверены штриховки среза у {verified} материалов. Без сопоставления в этом этапе — {missing}. Элементов с ограничениями графики — {unresolved}.");
+        }
         progress?.Invoke("pipeline:stage:sourceCoverage",Array.IndexOf(order,"sourceCoverage"),order.Length);
         var finalIndex=Storage.Index(doc,project);
         var sourceIssues=report.Items.Where(i=>i.Status is "blocked" or "failed" or "unsupported")
             .GroupBy(i=>i.SourceKey,StringComparer.OrdinalIgnoreCase).ToDictionary(g=>g.Key,g=>string.Join("\n",g.Select(i=>i.Message).Distinct().Take(3)),StringComparer.OrdinalIgnoreCase);
-        var coverage=manifest.Elements.Select(e=>new{sourceGuid=e.SourceGuid,kind=e.Kind,sourceStatus=e.Status,selected=selection==null || selection.Includes(e.Kind),
+        var coverage=manifest.Elements.Select(e=>new{sourceGuid=e.SourceGuid,kind=e.Kind,sourceStatus=e.Status,selected=overallSelection==null || overallSelection.Includes(e.Kind),
             represented=finalIndex.ContainsKey(e.SourceGuid),representation=finalIndex.GetValueOrDefault(e.SourceGuid)?.GetType().Name??"",
-            reason=selection!=null && !selection.Includes(e.Kind)?"Не выбрано пользователем":finalIndex.ContainsKey(e.SourceGuid)?"":sourceIssues.GetValueOrDefault(e.SourceGuid,
+            reason=overallSelection!=null && !overallSelection.Includes(e.Kind)?"Не выбрано пользователем":finalIndex.ContainsKey(e.SourceGuid)?"":sourceIssues.GetValueOrDefault(e.SourceGuid,
                 string.IsNullOrWhiteSpace(e.Reason)?"Категория или тип элемента пока не поддержаны этапами полной сборки; исходные данные сохранены в JSON.":e.Reason)}).ToArray();
         File.WriteAllText(Path.Combine(output,"source-coverage.json"),JsonSerializer.Serialize(new{projectId=project,elements=coverage},Json.Options));
         foreach(var rows in coverage.Where(e=>e.selected).GroupBy(e=>e.kind))
@@ -438,6 +527,8 @@ public static class PipelineRunner
                 $"{rows.Key}: source {rows.Count()}, represented {rows.Count(e=>e.represented)}, missing {rows.Count(e=>!e.represented)}; see source-coverage.json. Geometry and native functionality require separate acceptance.");
         report.Add("pipeline","Pipeline","complete",trialLimit>0?"Control subset; room rebuilding deliberately deferred to complete physical import":"Physical stages completed before spatial evaluation; inspect per-element blocked/retained outcomes.");
         report.Save(Path.Combine(output,"pipeline-report.json"));
+        if(mode==AssemblyMode.Frame)FrameLink.Register(doc,project,path,manifest,finalIndex);
+        if(mode==AssemblyMode.Enrich)FrameLink.Verify(doc,project,path);
         // Final checkpoint with the complete report, so the journal next to the RVT lists every stage.
         if(Checkpoints.Save(doc,force:true))ImportJournal.Write(doc,report);
         progress?.Invoke("pipeline:complete",order.Length,order.Length);return report;

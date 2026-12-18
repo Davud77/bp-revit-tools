@@ -33,28 +33,34 @@ def prepare(manifest, source, target, rules, allow_unmapped=False, portable=None
     compound_ids={l['materialId'] for t in target['compoundTypes'] for l in (t['layers'] or [])}
     target_mats={r['sourceGuid'].upper():r for r in target['materials']}
     rows=[];inventory=[]
+    scope = target.get('materialScope')
+    scoped = {key.upper() for key in scope} if scope is not None else None
     for material in manifest['materials']:
+        if scoped is not None and material.get('attributeId',{}).get('guid','').upper() not in scoped:continue
         guid=material['attributeId']['guid'].upper();fill=fills.get(material['cutFillIndex']);revit=target_mats.get(guid)
         if not fill or not revit or not revit['elementId']:raise ValueError('Missing source fill/imported material')
         base=re.sub(r'\s*\(\d+\)$','',fill['name']).strip();name=rules.get(base);mode='analogue';reason='Явный аналог образца шаблона; геометрия/масштаб рисунка и ориентация слоя могут отличаться.'
         if fill['subType']=='Empty':mode='empty';name='';reason='Исходный тип Empty: штриховка отсутствует.'
         elif fill['subType']=='Solid' and fill.get('percent')==1:mode='solid';name=solids[0]['name'];reason='Исходная сплошная заливка 100%; сохранён цвет пера.'
         geometry=None
-        if mode=='analogue' and name not in patterns and portable is not None:
+        if mode=='analogue' and portable is not None:
             policy=portable.get(base,{})
             available=[n for n in policy.get('native',[]) if n in patterns and not patterns[n]['geometry']['solid']]
-            if available:
-                name=available[0];reason='Явный нативный аналог из текущего шаблона. Рисунок и масштаб могут отличаться.'
-            elif fill['subType']=='Vector':
+            use_vector=fill['subType']=='Vector' and (policy.get('preferSourceVector',True) or (name not in patterns and not available))
+            if use_vector:
                 try:
                     name,geometry=vector_pattern(fill,reference_scale);mode='sourceVector'
                     reason='Нативный векторный образец из исходных линий, шага, углов и штрихов; привязка к слою отдельно не воспроизводится.'
                     if fill.get('scaleWithPlan'):reason+=f' Зависимый от модели масштаб зафиксирован для 1:{reference_scale:g}.'
-                except ValueError as error:
-                    name=None;reason=str(error)
-            elif policy.get('fallback'):
-                name,geometry=portable_pattern(policy['fallback']);mode='portableAnalogue'
-                reason='Условный нативный аналог '+policy['fallback']+'; исходные дуги/детали символа и привязка к слою не воспроизводятся.'
+                except (KeyError, TypeError, ValueError) as error:
+                    if name not in patterns and not available:
+                        name=None;reason=str(error)
+            if mode=='analogue' and name not in patterns:
+                if available:
+                    name=available[0];reason='Явный нативный аналог из текущего шаблона. Рисунок и масштаб могут отличаться.'
+                elif not use_vector and policy.get('fallback'):
+                    name,geometry=portable_pattern(policy['fallback']);mode='portableAnalogue'
+                    reason='Условный нативный аналог '+policy['fallback']+'; исходные дуги/детали символа и привязка к слою не воспроизводятся.'
         used=revit['elementId'] in compound_ids
         summary={'materialGuid':guid,'materialName':material['name'],'sourceFillIndex':fill['index'],'sourceFillName':fill['name'],'usedInCompoundType':used,'targetName':name or '',
                  'status':'mapped' if name or mode=='empty' else 'unmapped','reason':reason}

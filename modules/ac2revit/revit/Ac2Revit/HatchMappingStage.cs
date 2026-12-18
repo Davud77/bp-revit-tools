@@ -93,7 +93,7 @@ public static class HatchMappingStage
         var schema=Storage.Schema();var entity=element.GetEntity(schema);
         return JsonSerializer.Deserialize<JsonElement>(entity.Get<string>(schema.GetField("RawJson")),Json.Options);
     }
-    public static object Inventory(Document doc,Manifest manifest,string output)
+    public static object Inventory(Document doc,Manifest manifest,string output,IReadOnlySet<string>? materialScope=null)
     {
         var index=Storage.Index(doc,manifest.Source.ProjectId);
         var patterns=new FilteredElementCollector(doc).OfClass(typeof(FillPatternElement)).Cast<FillPatternElement>().OrderBy(p=>p.Name,StringComparer.Ordinal).Select(e=>{
@@ -104,15 +104,16 @@ public static class HatchMappingStage
             string guid=raw.GetProperty("attributeId").S("guid").ToUpperInvariant();var material=index.GetValueOrDefault("material:"+guid) as Material;
             return new{sourceGuid=guid,sourceName=raw.S("name"),sourceFillIndex=raw.D("cutFillIndex"),elementId=material?.Id.Value,
                 name=material?.Name,state=material==null?null:State(material)};}).ToArray();
-        var result=new{format="ac2r.revit-hatch-catalog/1",projectId=manifest.Source.ProjectId,document=doc.PathName,patterns,materials,compoundTypes=compound};
+        var result=new{format="ac2r.revit-hatch-catalog/1",projectId=manifest.Source.ProjectId,document=doc.PathName,patterns,materials,materialScope,compoundTypes=compound};
         File.WriteAllText(output,JsonSerializer.Serialize(result,Json.Options));return new{patterns=patterns.Length,importedMaterials=materials.Count(m=>m.elementId!=null),output};
     }
-    static Plan Load(Manifest manifest,string manifestPath,string input)
+    internal static Plan Load(Manifest manifest,string manifestPath,string input,IReadOnlySet<string>? scope=null)
     {
         var plan=JsonSerializer.Deserialize<Plan>(File.ReadAllText(input),Json.Options)??throw new InvalidDataException("Empty hatch mapping");
         using var stream=File.OpenRead(manifestPath);
         if(plan.Format!="ac2r.hatch-mapping/1" || plan.ProjectId!=manifest.Source.ProjectId
             || !Convert.ToHexString(SHA256.HashData(stream)).Equals(plan.SourceManifestSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Different hatch source snapshot/project");
+        if(scope!=null)plan.Materials.RemoveAll(m=>!scope.Contains(m.MaterialGuid));
         return plan;
     }
     internal static ElementId BackgroundId(Document doc,Row row)
@@ -151,9 +152,9 @@ public static class HatchMappingStage
         }
         return result;
     }
-    public static Report Run(Document doc,Manifest manifest,string manifestPath,string input,string output)
+    public static Report Run(Document doc,Manifest manifest,string manifestPath,string input,string output,IReadOnlySet<string>? scope=null)
     {
-        var plan=Load(manifest,manifestPath,input);var index=Storage.Index(doc,plan.ProjectId);
+        var plan=Load(manifest,manifestPath,input,scope);var index=Storage.Index(doc,plan.ProjectId);
         var report=new Report{ProjectId=plan.ProjectId,Mode="hatchMapping"};
         using var group=new TransactionGroup(doc,"Mapped Archicad material cut patterns");group.Start();
         try
@@ -182,14 +183,14 @@ public static class HatchMappingStage
                 report.Add(row.Row.MaterialGuid,"MaterialCutHatch",before==after?"unchanged":"updated",$"{row.Row.Match}: {row.Row.SourceFillName} -> {(row.Row.Match=="empty"?"<none>":row.Row.TargetName)}. {row.Row.Reason}",row.Material.UniqueId);
             }
             if(transaction.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Cut hatch transaction rolled back");
-            Audit(doc,manifest,manifestPath,input,output);group.Assimilate();
+            Audit(doc,manifest,manifestPath,input,output,scope);group.Assimilate();
         }
         catch{group.RollBack();throw;}
         return report;
     }
-    public static object Audit(Document doc,Manifest manifest,string manifestPath,string input,string output)
+    public static object Audit(Document doc,Manifest manifest,string manifestPath,string input,string output,IReadOnlySet<string>? scope=null)
     {
-        var plan=Load(manifest,manifestPath,input);var prepared=Prepare(doc,manifest,plan);var rows=prepared.Select(r=>new{
+        var plan=Load(manifest,manifestPath,input,scope);var prepared=Prepare(doc,manifest,plan);var rows=prepared.Select(r=>new{
             sourceGuid=r.Row.MaterialGuid,materialId=r.Material.Id.Value,materialName=r.Material.Name,sourceFill=r.Row.SourceFillName,match=r.Row.Match,targetName=r.Row.TargetName,
             verified=r.Material.CutForegroundPatternId==r.Pattern && Rgb(r.Material.CutForegroundPatternColor).SequenceEqual(r.Row.ForegroundRgb)
                 && r.Material.CutBackgroundPatternId==BackgroundId(doc,r.Row)

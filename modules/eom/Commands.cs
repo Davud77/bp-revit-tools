@@ -59,19 +59,24 @@ public sealed class EquipmentCommand : EomCommand
 [Transaction(TransactionMode.Manual)]
 public sealed class LightingCommand : EomCommand
 {
-    protected override Result Run(UIDocument ui)
+    protected override Result Run(UIDocument ui) => Open(ui);
+
+    internal static Result Open(UIDocument ui)
     {
         var doc = ui.Document;
         var rooms = Rooms.Collect(doc);
         if (rooms.Count == 0) { TaskDialog.Show("BotPlus ЭОМ", "В проекте и связях нет размещённых помещений."); return Result.Cancelled; }
         var ctx = new LightingContext(EomCatalog.Load(), PrototypeLibrary.Load(), FixtureTypes(doc));
         var stored = EomStore.RoomLights(doc);
-        var rows = rooms.Select(r => stored.TryGetValue(r.Key, out var light) ? new LightRow(r, light, true) : new LightRow(r, ctx.Auto(r), false)).ToList();
+        var rows = rooms.Select(r => r.Stored(stored) is { } light ? new LightRow(r, light, true) : new LightRow(r, ctx.Auto(r), false)).ToList();
         var preselected = ui.Selection.GetElementIds().Select(doc.GetElement).OfType<Autodesk.Revit.DB.Architecture.Room>().Select(r => r.UniqueId).ToHashSet();
-        if (LightingWindow.Show(rows, ctx, preselected) is not { } outcome) return Result.Cancelled;
+        if (LightingWindow.Show(rows, ctx, preselected, room => Rooms.ShowOnPlan(ui, room),
+                selectedRooms => Rooms.ExistingLights(ui, selectedRooms)) is not { } outcome) return Result.Cancelled;
 
         using var t = new Transaction(doc, outcome.Place.Count > 0 ? "ЭОМ: расстановка светильников" : "ЭОМ: светотехнические свойства помещений"); t.Start();
-        int total = 0, removed = 0; var problems = new List<string>(); var types = new List<string>();
+        int total = 0; var problems = new List<string>(); var types = new List<string>();
+        int removed = outcome.Delete.Count;
+        if (removed > 0) doc.Delete(outcome.Delete.ToArray());
         // Каждый светильник БД ставится своим типом: тип с именем светильника в связанном семействе, данные БД записаны в параметры.
         var symbols = new Dictionary<LuminaireItem, FamilySymbol>();
         foreach (var lum in outcome.Place.Select(r => r.Result!.Luminaire).Distinct())
@@ -80,17 +85,18 @@ public sealed class LightingCommand : EomCommand
         foreach (var row in outcome.Place)
         {
             var light = row.Light;
-            if (outcome.Replace) removed += Rooms.Remove(doc, light.Placed);
             var (gridRows, gridCols) = row.PlaceGrid;
             double mount = light.MountM > 0 ? light.MountM : row.Geometry.HeightM;
             var placed = Rooms.Place(doc, row.Room, symbols[row.Result!.Luminaire], gridRows, gridCols, row.PlaceCount, mount);
-            if (outcome.Replace && placed.Count == 0)
+            if (removed > 0 && placed.Count == 0)
                 throw new InvalidOperationException($"{row.Number} {row.Name}: не найдено точек для замены. Расстановка отменена.");
-            row.Light = light with { Placed = outcome.Replace ? placed : [.. light.Placed, .. placed] };
+            row.Light = light with { Placed = [.. light.Placed, .. placed] };
             total += placed.Count;
             if (placed.Count < row.PlaceCount) problems.Add($"{row.Number} {row.Name}: размещено {placed.Count} из {row.PlaceCount} — контур слишком сложный для сетки.");
         }
-        EomStore.SaveRoomLights(doc, rows.ToDictionary(r => r.Room.Key, r => r.Light));
+        foreach (var row in rows)
+            stored[row.Room.Key] = row.Light with { Placed = row.Light.Placed.Where(uid => doc.GetElement(uid) != null).ToList() };
+        EomStore.SaveRoomLights(doc, stored);
         if (t.Commit() != TransactionStatus.Committed) throw new InvalidOperationException("Revit отменил сохранение расчёта по Ки.");
         if (outcome.Place.Count == 0) return Result.Succeeded;
         ctx.Catalog.Save();
@@ -459,7 +465,8 @@ public sealed class JournalCommand : EomCommand
     {
         var doc = ui.Document; var settings = EomStore.Settings(doc); var catalog = EomCatalog.Load();
         var net = Network.Read(doc, settings);
-        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "CSV для Excel (*.csv)|*.csv", FileName = $"{doc.Title} — кабельный журнал.csv" };
+        var dialog = new Microsoft.Win32.SaveFileDialog { Filter = "CSV для Excel (*.csv)|*.csv",
+            FileName = $"{BotPlus.Shared.OutputPaths.ProjectName(doc.Title)} — кабельный журнал.csv", InitialDirectory = BotPlus.Shared.OutputPaths.DirectoryFor("ЭОМ") };
         if (dialog.ShowDialog() != true) return Result.Cancelled;
         static string Q(string v) => v.Contains(';') || v.Contains('"') ? "\"" + v.Replace("\"", "\"\"") + "\"" : v;
         var csv = new StringBuilder();

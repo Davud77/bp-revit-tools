@@ -36,6 +36,33 @@ internal static class HoleMarkers
         return HoleJson.Hash(new{min=new[]{box.Min.X,box.Min.Y,box.Min.Z},max=new[]{box.Max.X,box.Max.Y,box.Max.Z},vertices=values});
     }
     internal static DirectShape? Marker(Document doc,Hole hole)=>string.IsNullOrEmpty(hole.MarkerId)?null:doc.GetElement(hole.MarkerId) as DirectShape;
+    // Keep the solid instance-specific: sizes and world coordinates differ even within one family.
+    static DirectShape AssignShapeFamily(Document doc,DirectShape marker,Hole hole)
+    {
+        string family=hole.Geometry.Shape==HoleShape.Round?"BotPlus — Круглое отверстие":"BotPlus — Прямоугольное отверстие";
+        string typeName="BP — "+hole.ShapeText;
+        if(doc.GetElement(marker.GetTypeId()) is DirectShapeType current&&current.FamilyName==family&&current.Name==typeName)return marker;
+        var type=new FilteredElementCollector(doc).OfCategory(BuiltInCategory.OST_GenericModel).WhereElementIsElementType()
+            .OfType<DirectShapeType>().FirstOrDefault(t=>t.FamilyName==family&&t.Name==typeName);
+        if(type==null)
+        {
+            type=DirectShapeType.Create(doc,typeName,marker.Category.Id);
+            type.SetFamilyName(family);
+        }
+        if(marker.GetTypeId()!=ElementId.InvalidElementId)
+        {
+            if(marker.IsValidType(type.Id))
+            {
+                var replacement=marker.ChangeTypeId(type.Id);
+                return replacement==ElementId.InvalidElementId?marker:(DirectShape)doc.GetElement(replacement);
+            }
+            // SetTypeId is one-shot. Never remove dependent tags or dimensions with the old marker.
+            DeleteOwned(doc,marker.Id);
+            marker=DirectShape.CreateElement(doc,new ElementId(BuiltInCategory.OST_GenericModel));
+        }
+        marker.SetTypeId(type.Id);
+        return marker;
+    }
     internal static void Update(Document doc,Hole hole)
     {
         var marker=Marker(doc,hole);
@@ -49,6 +76,7 @@ internal static class HoleMarkers
         // Comments or status changes must not silently restore the previous shape.
         if(hole.GeometryUnresolved)return;
         marker??=DirectShape.CreateElement(doc,new ElementId(BuiltInCategory.OST_GenericModel));
+        marker=AssignShapeFamily(doc,marker,hole);
         marker.ApplicationId=HoleStore.AppId;marker.ApplicationDataId=hole.Key;marker.SetShape([Solid(hole.Geometry)]);
         marker.Name="Отверстие "+(hole.Mark.Length>0?hole.Mark:hole.Discipline+" "+hole.Size);
         marker.get_Parameter(BuiltInParameter.ALL_MODEL_MARK)?.Set(hole.Mark);

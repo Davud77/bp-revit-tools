@@ -9,7 +9,11 @@
     <Compile Include="../../src/BotPlus.RT/ReleaseClient.cs" Link="ReleaseClient.cs" />
     <Compile Include="../../src/Shared/BotPlusUi.cs" Link="BotPlusUi.cs" />
     <Compile Include="../../src/BotPlus.RT/SettingsWindow.cs" Link="SettingsWindow.cs" />
+    <Compile Include="../../src/BotPlus.RT/ViewTabOptions.cs" Link="ViewTabOptions.cs" />
+    <Compile Include="../../src/BotPlus.RT/ViewTabSettings.cs" Link="ViewTabSettings.cs" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Reference Include="RevitAPI"><HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
     <Reference Include="RevitAPIUI"><HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPIUI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
   </ItemGroup>
+  <ItemGroup><Compile Include="../../src/Shared/OutputPaths.cs" Link="Shared/OutputPaths.cs" /></ItemGroup>
 </Project>

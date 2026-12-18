@@ -16,7 +16,9 @@ public static class CutBeamReplacer
         if(!symbol.IsActive){symbol.Activate();doc.Regenerate();}
         var instance=doc.Create.NewFamilyInstance(Line.CreateBound(a,b),symbol,level,StructuralType.Beam);doc.Regenerate();
         var rp=instance.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM);
-        if(rp==null || rp.IsReadOnly || !rp.Set(level.Id))throw new InvalidDataException("Cannot set source beam reference level");
+        if(rp==null)throw new InvalidDataException("Beam reference level missing");
+        if(rp.AsElementId()!=level.Id && !rp.IsReadOnly)rp.Set(level.Id);
+        if(rp.AsElementId()!=level.Id)throw new InvalidDataException("Cannot set source beam reference level");
         doc.Regenerate();((LocationCurve)instance.Location).Curve=Line.CreateBound(a,b);
         StructuralFramingUtils.DisallowJoinAtEnd(instance,0);StructuralFramingUtils.DisallowJoinAtEnd(instance,1);
         Choice(instance,BuiltInParameter.YZ_JUSTIFICATION,(int)YZJustificationOption.Uniform);
@@ -25,7 +27,10 @@ public static class CutBeamReplacer
         Number(instance,BuiltInParameter.Y_OFFSET_VALUE,0);Number(instance,BuiltInParameter.Z_OFFSET_VALUE,0);
         Number(instance,BuiltInParameter.STRUCTURAL_BEND_DIR_ANGLE,0);
         Number(instance,BuiltInParameter.START_EXTENSION,startExtension);Number(instance,BuiltInParameter.END_EXTENSION,endExtension);
-        instance.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM).Set(material.Id);doc.Regenerate();return instance;
+        doc.Regenerate();
+        StructureGeometry.DetachAutomaticJoins(doc,instance);
+        if(!StructureGeometry.AssignMaterial(doc,instance,material))throw new InvalidDataException("Beam material unavailable on instance and type");
+        return instance;
     }
     internal static string BuildVoid(Autodesk.Revit.ApplicationServices.Application app,string template,string file,List<Solid> cuts,Report report,string key)
     {
@@ -68,7 +73,7 @@ public static class CutBeamReplacer
             Storage.Tag(family,project,"family:auto-rectangular-beam",Json.Hash(File.ReadAllBytes(beamFamilyFile)),"");load.Commit();
         }
         var first=(FamilySymbol)doc.GetElement(family.GetFamilySymbolIds().First());
-        var records=root.GetProperty("elements").EnumerateArray().Where(r=>index.GetValueOrDefault(r.S("sourceGuid")) is DirectShape).ToList();
+        var records=root.GetProperty("elements").EnumerateArray().Where(r=>index.GetValueOrDefault(r.S("sourceGuid")) is null or DirectShape).ToList();
         if(limit>0)records=records.Where(r=>r.GetProperty("parts").EnumerateArray().All(p=>p.B("closedEdgeCheck"))).Take(limit).ToList();
         int done=0;
         foreach(var record in records)
@@ -77,18 +82,27 @@ public static class CutBeamReplacer
             try
             {
                 if(!record.GetProperty("parts").EnumerateArray().All(p=>p.B("closedEdgeCheck")))throw new InvalidDataException("Open IFC mesh retained; no automatic stitching");
-                if(d.S("anchorPoint")!="TopCenter" || d.D("offset")!=0 || d.D("arcAngle")!=0 || d.D("verticalCurveHeight")!=0 || Math.Abs(Math.IEEERemainder(d.D("profileAngle"),2*Math.PI))>1e-8)
+                if(d.S("anchorPoint") is not ("TopCenter" or "Center") || d.D("offset")!=0 || d.D("arcAngle")!=0 || d.D("verticalCurveHeight")!=0 || Math.Abs(Math.IEEERemainder(d.D("profileAngle"),2*Math.PI))>1e-8)
                     throw new InvalidDataException("Beam reference/curvature requires another adapter");
                 if(index.GetValueOrDefault(record.S("levelKey")) is not Level level)throw new InvalidDataException("Home story missing");
                 if(index.GetValueOrDefault("material:"+record.S("materialKey").ToUpperInvariant()) is not Material material)throw new InvalidDataException("Beam material missing");
                 var begin=d.GetProperty("begCoordinate").Read<Point>();var end=d.GetProperty("endCoordinate").Read<Point>();
                 begin.Z=d.D("zCoordinate");end.Z=begin.Z+Math.Sqrt(Math.Pow(end.X-begin.X,2)+Math.Pow(end.Y-begin.Y,2))*Math.Tan(d.D("slantAngle"));
                 var a=NativeGeometry.At(begin);var b=NativeGeometry.At(end);var x=(b-a).Normalize();var y=XYZ.BasisZ.CrossProduct(x).Normalize();var z=x.CrossProduct(y);
+                if(d.S("anchorPoint")=="Center")
+                {
+                    if(d.B("isSlanted") || d.B("circleBased"))throw new InvalidDataException("Unsupported centre section");
+                    // Profile insertion points need not coincide with the bounding box centre.
+                    var offsets=record.GetProperty("vertices").Read<List<Point>>().Select(p=>NativeGeometry.At(p)-a).ToList();
+                    double lateral=(offsets.Min(p=>p.DotProduct(y))+offsets.Max(p=>p.DotProduct(y)))/2;
+                    var shift=y*lateral+z*offsets.Max(p=>p.DotProduct(z));
+                    a+=shift; b+=shift;
+                }
                 var localToWorld=Transform.Identity;localToWorld.Origin=a;localToWorld.BasisX=x;localToWorld.BasisY=y;localToWorld.BasisZ=z;
                 var expected=NativeGeometry.MeshSolids(record,localToWorld.Inverse);
                 var sourcePoints=record.GetProperty("vertices").Read<List<Point>>().Select(p=>localToWorld.Inverse.OfPoint(NativeGeometry.At(p))).ToList();
                 double startExtension=Math.Max(0,-sourcePoints.Min(p=>p.X)),endExtension=Math.Max(0,sourcePoints.Max(p=>p.X)-a.DistanceTo(b));
-                FamilySymbol symbol;string typeName=FormattableString.Invariant($"АС Балка с подрезкой {d.D("width")*1000:G8} × {d.D("height")*1000:G8} мм");
+                FamilySymbol symbol;string typeName=FormattableString.Invariant($"АС Балка с подрезкой {d.D("width")*1000:G8} × {d.D("height")*1000:G8} мм {Json.Hash(record.S("materialKey"))[..12]}");
                 using(var t=new Transaction(doc,"Prepare native cut-beam section"))
                 {
                     t.Start();symbol=family.GetFamilySymbolIds().Select(id=>(FamilySymbol)doc.GetElement(id)).FirstOrDefault(s=>s.Name==typeName) ?? (FamilySymbol)first.Duplicate(typeName);
@@ -143,14 +157,14 @@ public static class CutBeamReplacer
                     NativeGeometry.VerifySolids(actual,expected);
                     var curve=((LocationCurve)instance.Location).Curve;
                     if(curve.GetEndPoint(0).DistanceTo(a)>Geometry.Feet(1e-6) || curve.GetEndPoint(1).DistanceTo(b)>Geometry.Feet(1e-6))throw new InvalidDataException("Cut beam axis moved");
-                    NativeGeometry.DeleteMeshOnly(doc,(DirectShape)index[key]);
+                    if(index.GetValueOrDefault(key) is DirectShape mesh)NativeGeometry.DeleteMeshOnly(doc,mesh);
                     SourceMark.Set(instance,record.S("mark"));
                     Storage.Tag(instance,project,key,"native-cut-beam:"+Json.Hash(record),raw.GetRawText());
                     if(t.Commit()!=TransactionStatus.Committed)throw new InvalidDataException("Native beam cut rolled back");index[key]=instance;
                     report.Add(key,"Beam","replaced",$"Native framing with {cuts.Count} exact void solids; both Boolean difference directions <= 1e-6 m3. Fixed source cuts require regeneration after source changes.",instance.UniqueId);
                 }
             }
-            catch(Exception ex){report.Add(key,"Beam","retained",ex.ToString());}
+            catch(Exception ex){report.Add(key,"Beam",index.ContainsKey(key)?"retained":"blocked",ex.ToString());}
             progress?.Invoke(++done,records.Count);
         }
         return report;

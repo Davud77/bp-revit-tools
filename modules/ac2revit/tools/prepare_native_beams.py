@@ -13,7 +13,7 @@ def check_rectangular_beam(record):
     d=record['rawSource']['details']
     if d['isSlanted'] or abs(d['arcAngle'])>1e-10 or abs(d['verticalCurveHeight'])>1e-10:
         raise ValueError('Sloped or curved axis requires another native adapter')
-    if d.get('circleBased') or d['anchorPoint']!='TopCenter' or abs(d['offset'])>1e-10 or d.get('holes'):
+    if d.get('circleBased') or d['anchorPoint'] not in ('TopCenter','Center') or abs(d['offset'])>1e-10 or d.get('holes'):
         raise ValueError('Unsupported section or reference line')
     if abs(math.remainder(d['profileAngle'],2*math.pi))>1e-8:raise ValueError('Rotated section')
     if len(record['parts'])!=1 or not record['parts'][0]['closedEdgeCheck']:raise ValueError('Open or multipart IFC body')
@@ -25,13 +25,22 @@ def check_rectangular_beam(record):
     origin=np.array([a['x'],a['y'],d['zCoordinate']])
     points=np.array([[p[c] for c in 'xyz'] for p in record['vertices']])
     local=(points-origin)@np.array([v,w,u]).T
+    if d['anchorPoint']=='Center':
+        # A custom profile's insertion point can be at a corner. Use the
+        # measured top centre, then prove the entire prism below.
+        lateral=(local[:,0].min()+local[:,0].max())/2
+        top=local[:,1].max()
+        if abs(lateral)>width/2+1e-6 or top < -1e-6 or top > height+1e-6:
+            raise ValueError('Reference outside beam section')
+        origin=origin+v*lateral+w*top
+        local=(points-origin)@np.array([v,w,u]).T
     part=recognise_part(local,np.array(record['faces']))
     if len(part['loops'])!=1 or len(part['loops'][0])!=4:raise ValueError('IFC section is not a rectangle')
     if max(abs(local.min(axis=0)-[-width/2,-height,0]))>1e-6 or max(abs(local.max(axis=0)-[width/2,0,length]))>1e-6:
         raise ValueError('IFC prism differs from nominal reference line/section')
     if abs(part['volumeM3']-width*height*length)>max(1e-6,width*height*length*1e-5):raise ValueError('Nominal volume differs')
     return {'sourceGuid':record['sourceGuid'],'levelKey':record['levelKey'],'mark':record['mark'],
-            'start':dict(zip('xyz',origin.tolist())), 'end':{'x':b['x'],'y':b['y'],'z':d['zCoordinate']},
+            'start':dict(zip('xyz',origin.tolist())), 'end':dict(zip('xyz',(origin+u*length).tolist())),
             'width':width,'height':height,'volumeM3':part['volumeM3'],
             'materialKey':record['materialKey'],'boundsMinMeters':record['boundsMinMeters'],
             'boundsMaxMeters':record['boundsMaxMeters'],'rawSource':record['rawSource']}

@@ -3,6 +3,10 @@ import math
 from collections import defaultdict
 
 
+VERTICAL_NORMAL_TOLERANCE = 1e-8
+SOURCE_PLANARITY_TOLERANCE_METRES = 2e-5
+
+
 def height_patches(triangles):
     heights = defaultdict(set)
     for triangle in triangles:
@@ -34,19 +38,25 @@ def prepare(geometry):
             # Newell normal respects the source body's outward orientation.
             normal = [sum((a[(k+1)%3]-b[(k+1)%3])*(a[(k+2)%3]+b[(k+2)%3])
                           for a,b in zip(ring, ring[1:]+ring[:1])) for k in range(3)]
-            if normal[2] <= 1e-12: continue
+            # Small coordinate noise can give vertical sides a positive Z normal.
+            if normal[2] <= max(1e-12, math.hypot(*normal) * VERTICAL_NORMAL_TOLERANCE):
+                continue
             origin = ring[0]
             def z(x, y):
                 return origin[2]-(normal[0]*(x-origin[0])+normal[1]*(y-origin[1]))/normal[2]
             holes = [[vertices[i] for i in h['vertexIds']] for h in face.get('holes', [])]
-            if any(abs(p[2]-z(p[0],p[1])) > 1e-6 for loop in [ring]+holes for p in loop):
+            loops = [ring] + holes
+            if any(abs(p[2]-z(p[0],p[1])) > SOURCE_PLANARITY_TOLERANCE_METRES for loop in loops for p in loop):
                 raise ValueError('Non-planar source Mesh polygon; no guessed triangulation')
             polygon = Polygon([(p[0],p[1]) for p in ring], [[(p[0],p[1]) for p in h] for h in holes])
             if not polygon.is_valid or polygon.area <= 1e-12: raise ValueError('Invalid Mesh top polygon')
             surface = face.get('surfaceId',{}).get('guid','').upper()
             if not surface: raise ValueError('Source Mesh surface material is unavailable')
+            # Constrained triangulation uses the original boundary vertices.
+            # Keep their heights so adjacent polygons share the same 3D edge.
+            elevations = {(x, y): height for loop in loops for x, y, height in loop}
             for triangle in shapely.constrained_delaunay_triangles(polygon).geoms:
-                points = [(x,y,z(x,y)) for x,y in list(triangle.exterior.coords)[:3]]
+                points = [(x, y, elevations[(x, y)]) for x, y in list(triangle.exterior.coords)[:3]]
                 by_surface[surface].append(points)
         if not by_surface: raise ValueError('Mesh has no upward height-field surface')
         all_polygons = [Polygon([(p[0],p[1]) for p in t]) for ts in by_surface.values() for t in ts]

@@ -2,26 +2,28 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using BotPlus.Shared;
 
 namespace Ac2Revit;
 
 /// <summary>Local Python worker, called without a shell; no Revit API on worker threads.</summary>
 internal static class ExchangeServices
 {
-    public static string Root => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(App).Assembly.Location)!, "..", ".."));
-    /// <summary>
-    /// Installed builds keep sessions per user, outside the versioned application folder: the path is ~60 characters
-    /// shorter (MAX_PATH for long project names) and sessions are not deleted with a superseded release.
-    /// A development tree without the bundled runtime keeps its workspace folder.
-    /// </summary>
+    public static string Root => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(ExchangeServices).Assembly.Location)!, "..", ".."));
+    static string LegacySessions => File.Exists(Path.Combine(Root,"runtime","python","python.exe"))
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BotPlus.RT","Ac2Revit","sessions")
+        : Path.Combine(Root,"artifacts","sessions");
     public static string Sessions => Environment.GetEnvironmentVariable("AC2R_SESSIONS") is { Length: > 0 } custom ? Path.GetFullPath(custom)
-        : File.Exists(Path.Combine(Root,"runtime","python","python.exe"))
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BotPlus.RT","Ac2Revit","sessions")
-            : Path.Combine(Root,"artifacts","sessions");
+        : Path.Combine(OutputPaths.Root,"Ac2Revit");
 
     public static string NewSessionFolder(string projectName)=>SessionPaths.NewFolder(Sessions,projectName,DateTime.Now);
-    public static string Outputs { get {var folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),"BotPlus.RT","Выходные данные");Directory.CreateDirectory(folder);return folder;} }
-    public static string Assets => Path.Combine(Path.GetDirectoryName(typeof(App).Assembly.Location)!,"assets");
+    public static string Outputs => OutputPaths.DirectoryFor("Ac2Revit");
+    public static string DefaultModelPath(string projectName)
+    {
+        string folder=Outputs;
+        return Path.Combine(folder,SessionPaths.OutputFileName(projectName,DateTime.Now,name=>File.Exists(Path.Combine(folder,name))));
+    }
+    public static string Assets => Path.Combine(Path.GetDirectoryName(typeof(ExchangeServices).Assembly.Location)!,"assets");
     public static string Python => File.Exists(Path.Combine(Root,"runtime","python","python.exe"))
         ? Path.Combine(Root,"runtime","python","python.exe")
         : Path.Combine(Root,".ifc-env","Scripts","python.exe");
@@ -43,24 +45,34 @@ internal static class ExchangeServices
     }
     public static string LastTemplate(string fallback)
     {
-        using var pointer=JsonDocument.Parse(File.ReadAllText(Path.Combine(Sessions,"last-completed.json")));
-        using var state=JsonDocument.Parse(File.ReadAllText(CheckedPath(pointer.RootElement.S("session"))));
+        using var state=ReadCompletedSession();
         string saved=state.RootElement.S("templatePath");
         return ProjectTemplate(File.Exists(saved)?saved:fallback);
     }
+    public static string LastProjectName()
+    {
+        using var state=ReadCompletedSession();
+        return state.RootElement.TryGetProperty("project",out var project)?project.S("projectName"):"";
+    }
+    static bool Inside(string path,string root)=>path.StartsWith(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
+    public static string SessionsFor(string session)
+    {
+        string full=Path.GetFullPath(session), current=Sessions, legacy=LegacySessions;
+        return !Inside(full,current) && Inside(full,legacy)?legacy:current;
+    }
+
     public static string CheckedPath(string path)
     {
         string full=Path.GetFullPath(path);
-        bool Inside(string root)=>full.StartsWith(Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);
-        if(!Inside(Root) && !Inside(Sessions))throw new InvalidDataException("Путь обмена находится вне рабочей папки.");
+        if(!Inside(full,Root) && !Inside(full,Sessions) && !Inside(full,LegacySessions))throw new InvalidDataException("Путь обмена находится вне рабочей папки.");
         return full;
     }
-    public static async Task RunAsync(string script,IEnumerable<string> arguments,Action<string>? log=null,CancellationToken cancellation=default)
+    public static async Task RunAsync(string script,IEnumerable<string> arguments,Action<string>? log=null,CancellationToken cancellation=default,string? sessions=null)
     {
         if(!File.Exists(Python))throw new FileNotFoundException("Не найден локальный Python среды транслятора",Python);
         var start=new ProcessStartInfo(Python){WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,
             RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
-        start.Environment["PYTHONUTF8"]="1";start.Environment["PYTHONUNBUFFERED"]="1";start.Environment["AC2R_SESSIONS"]=Sessions;
+        start.Environment["PYTHONUTF8"]="1";start.Environment["PYTHONUNBUFFERED"]="1";start.Environment["AC2R_SESSIONS"]=sessions??Sessions;
         start.ArgumentList.Add(CheckedPath(Path.Combine(Root,"tools",script)));
         foreach(string value in arguments)start.ArgumentList.Add(value);
         using var process=new Process{StartInfo=start};
@@ -79,15 +91,23 @@ internal static class ExchangeServices
         if(process.ExitCode!=0)throw new InvalidOperationException(errors.Length>0?errors.ToString():"Экспорт не завершён. Подробности в журнале.");
     }
     public static void Run(string script,IEnumerable<string> args,Action<string>? log=null)=>RunAsync(script,args,log).GetAwaiter().GetResult();
-    public static string LastSession()
+    static JsonDocument ReadCompletedSession(string? sessions=null)
     {
-        string pointer=Path.Combine(Sessions,"last-completed.json");
+        string pointer=Path.Combine(sessions??Sessions,"last-completed.json");
+        if(sessions==null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AC2R_SESSIONS")))
+        {
+            string legacy=Path.Combine(LegacySessions,"last-completed.json");
+            if(File.Exists(legacy) && File.GetLastWriteTimeUtc(legacy)>File.GetLastWriteTimeUtc(pointer))pointer=legacy;
+        }
         if(!File.Exists(pointer))throw new InvalidOperationException("Сначала выполните «Экспорт Archicad».");
         using var json=JsonDocument.Parse(File.ReadAllText(pointer));
-        string path=CheckedPath(json.RootElement.S("session"));
-        using var state=JsonDocument.Parse(File.ReadAllText(path));var s=state.RootElement;
+        return JsonDocument.Parse(File.ReadAllText(CheckedPath(json.RootElement.S("session"))));
+    }
+    public static string LastSession(string? sessions=null)
+    {
+        using var state=ReadCompletedSession(sessions);var s=state.RootElement;
         if(s.S("status")!="ready")throw new InvalidDataException("Последний экспорт не завершён.");
-        string manifest=CheckedPath(s.S("manifest"));
+        string manifest=CheckedPath(s.S("exportMode")=="json"?s.S("pipeline"):s.S("manifest"));
         using var stream=File.OpenRead(manifest);
         if(!Convert.ToHexString(SHA256.HashData(stream)).Equals(s.S("manifestSha256"),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("JSON после экспорта изменён. Выполните новый экспорт.");
         return CheckedPath(s.S("pipeline"));

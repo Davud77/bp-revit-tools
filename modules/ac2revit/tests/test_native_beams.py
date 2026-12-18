@@ -6,9 +6,22 @@ import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from prepare_native_beams import check_rectangular_beam
+from prepare_column_bodies import beam_material, closed_mesh
 
 
 class NativeBeamTests(unittest.TestCase):
+    def test_profile_material_must_be_unique(self):
+        d={'profileId':{'guid':'p'}}
+        self.assertEqual(beam_material(d,{'profileMaterials':{'P':['A']}}),'A')
+        self.assertEqual(beam_material(d,{'profileMaterials':{'P':['A','B']}}),'')
+        self.assertEqual(beam_material(dict(d,buildingMaterialId={'guid':'C'}),{}),'C')
+
+    def test_missing_triangle_is_not_a_closed_body(self):
+        faces=self.record()['faces']
+        self.assertTrue(closed_mesh(faces))
+        self.assertFalse(closed_mesh(faces[:-1]))
+        self.assertFalse(closed_mesh([]))
+
     def record(self):
         angle=.53;u=np.array([math.cos(angle),math.sin(angle),0]);v=np.array([-u[1],u[0],0]);o=np.array([24.,58.,4.4])
         local=np.array([[x,y,z] for z in (-.6,0) for y in (-.2,.2) for x in (0,5)])
@@ -25,6 +38,18 @@ class NativeBeamTests(unittest.TestCase):
     def test_rotated_top_anchored_beam_matches_complete_prism(self):
         r=check_rectangular_beam(self.record());self.assertAlmostEqual(r['volumeM3'],1.2)
         self.assertEqual(r['start']['z'],4.4)
+
+    def test_center_anchor_and_profile_corner(self):
+        for side,up in [(0,.3),(.2,.6)]:
+            r=self.record()
+            d=r['rawSource']['details']
+            d.update(anchorPoint='Center',zCoordinate=4.4-up)
+            for name in ('begCoordinate','endCoordinate'):
+                d[name]['x']+=side*math.sin(.53)
+                d[name]['y']-=side*math.cos(.53)
+            beam=check_rectangular_beam(r)
+            np.testing.assert_allclose(list(beam['start'].values()),[24,58,4.4])
+            np.testing.assert_allclose(list(beam['end'].values()),[24+5*math.cos(.53),58+5*math.sin(.53),4.4])
 
     def test_wrong_reference_height_is_rejected(self):
         r=self.record();r['rawSource']['details']['zCoordinate']+=.01

@@ -12,11 +12,23 @@ namespace Ac2Revit;
 /// <summary>Modal UI with an asynchronous local worker; only the command uses Revit API.</summary>
 internal sealed class ExchangeWindow : Window
 {
+    volatile bool restoringSelection;
     readonly TextBox port=new(){Text="19723",Width=82,VerticalContentAlignment=VerticalAlignment.Center};
     readonly Button connect=new(){Content="Подключиться",Padding=new Thickness(14,5,14,5)};
     readonly TextBlock source=new(){Text="Подключение к Archicad…",TextWrapping=TextWrapping.Wrap};
     readonly ComboBox translators=new(){MinHeight=30};
     readonly ComboBox exportMode=new(){MinHeight=30,SelectedIndex=0};
+    readonly CheckBox prepareOnly=new(){IsChecked=true,Margin=new Thickness(0,8,0,6),
+        Content="Быстрое продолжение — подготовить Revit без отдельной копии IFC по слоям"};
+    readonly CheckBox zoneDetails=new(){IsChecked=false,Margin=new Thickness(0,6,0,4),
+        Content="Подробные связи границ помещений (медленно, для проверки примыканий)"};
+    readonly ComboBox assembly=new(){MinHeight=30};
+    public AssemblyMode BuildMode=>Mode=="combined" && assembly.SelectedIndex==1?AssemblyMode.Frame:AssemblyMode.Full;
+    readonly ComboBox layerCombinations=new(){MinHeight=30,IsEnabled=false};
+    sealed record LayerCombinationOption(string Guid,string Name)
+    {
+        public override string ToString()=>Name;
+    }
     readonly Dictionary<string,CheckBox> exportKinds=[];
     readonly WrapPanel categories=new(){Margin=new Thickness(0,6,0,6)};
     readonly CheckBox properties=new(){Content="Пользовательские свойства элементов (увеличивает время экспорта)",Margin=new Thickness(0,10,0,6)};
@@ -38,6 +50,7 @@ internal sealed class ExchangeWindow : Window
     public string PipelinePath {get;private set;}="";
     public string ExportFolder {get;private set;}="";
     public bool ExportOnly {get;private set;}
+    public string RelationWarning {get;private set;}="";
     string Mode=>exportMode.SelectedIndex switch{1=>"json",2=>"ifc",_=>"combined"};
     public bool CreateNewProject=>newProject.IsChecked==true;
     public string TemplatePath=>template.Text.Trim();
@@ -57,29 +70,49 @@ internal sealed class ExchangeWindow : Window
         bottom.Children.Add(progress);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         bottom.Children.Add(buttons);buttons.Children.Add(run);buttons.Children.Add(cancel);
-        run.Content=resumeSession.Length>0?"Подготовить и собрать":build?"Экспортировать и собрать":"Экспортировать";
-        var top=new StackPanel();var scroll=new ScrollViewer{Content=top,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=Math.Max(350,Height-230)};DockPanel.SetDock(scroll,Dock.Top);root.Children.Add(scroll);
-        top.Children.Add(new TextBlock{Text=resumeSession.Length>0?"Сохранённые JSON + IFC → модель Revit":"Открытый Archicad → JSON + IFC → модель Revit",FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)});
+        run.Content=resumeSession.Length>0?(build?"Подготовить и собрать":"Продолжить экспорт"):build?"Экспортировать и собрать":"Экспортировать";
+        var top=new StackPanel();var scroll=new ScrollViewer{Content=top,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,MaxHeight=Math.Max(280,Height-214)};DockPanel.SetDock(scroll,Dock.Top);root.Children.Add(scroll);
+        top.Children.Add(new TextBlock{Text=resumeSession.Length>0?(build?"Сохранённые JSON + IFC → модель Revit":"Продолжение экспорта без сборки RVT"):build?"Открытый Archicad → JSON + IFC → модель Revit":"Экспорт из Archicad · JSON и IFC",FontSize=14,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,0,0,12)});
         var ports=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,12)};top.Children.Add(ports);
         ports.Children.Add(new TextBlock{Text="Tapir · 127.0.0.1 : ",VerticalAlignment=VerticalAlignment.Center});ports.Children.Add(port);
         connect.Margin=new Thickness(10,0,0,0);ports.Children.Add(connect);
         top.Children.Add(new Border{Padding=new Thickness(12),Child=source,Margin=new Thickness(0,0,0,12)}.Themed(Border.BackgroundProperty,"BP.Panel").Themed(Border.BorderBrushProperty,"BP.Border"));
         exportMode.Items.Add("JSON + IFC — комбинированный перенос");exportMode.Items.Add("Только JSON — параметры и нативные адаптеры");exportMode.Items.Add("Только IFC — сохранить файл для обмена");exportMode.SelectedIndex=0;
         top.Children.Add(exportMode);
+        if(resumeSession.Length==0)
+        {
+            top.Children.Add(new TextBlock{Text="Комбинация слоёв Archicad",Margin=new Thickness(0,8,0,4)});
+            layerCombinations.ToolTip="В экспорт попадут элементы на слоях, видимых в выбранной сохранённой комбинации.";
+            top.Children.Add(layerCombinations);
+            top.Children.Add(new TextBlock{Text="Для IFC включается выбранная комбинация на плане Archicad. Выгружаются видимые элементы всех этажей. Категории при этом влияют на JSON и сборку. Для автопереключения нужен сохранённый план с этой комбинацией.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,5,0,4)});
+        }
         var scope=new Expander{Header="Элементы экспорта — по умолчанию все",Content=categories,IsExpanded=true,Margin=new Thickness(0,8,0,4)};top.Children.Add(scope);
         foreach(var (kind,label) in new[]{("Wall","Стены"),("Slab","Перекрытия"),("Door","Двери"),("Window","Окна"),("Zone","Помещения"),("Column","Колонны"),("Beam","Балки"),("Roof","Кровли"),("Mesh","Рельеф"),("Morph","Морфы"),("Stair","Лестницы"),("Railing","Ограждения"),("CurtainWall","Витражи"),("Object","Объекты"),("Shell","Оболочки"),("Skylight","Световые люки"),("Lamp","Светильники"),("Opening","Проёмы"),("Grid","Оси IFC"),("Dimension","Нативные размеры")})
         {var box=new CheckBox{Content=label,IsChecked=true,Margin=new Thickness(0,3,16,3),MinWidth=130};exportKinds[kind]=box;categories.Children.Add(box);}
         if(resumeSession.Length>0){exportMode.IsEnabled=false;scope.IsEnabled=false;using var saved=JsonDocument.Parse(File.ReadAllText(resumeSession));exportMode.SelectedIndex=saved.RootElement.S("exportMode") switch{"json"=>1,"ifc"=>2,_=>0};}
         top.Children.Add(new TextBlock{Text=resumeSession.Length>0?"Подготовка сохранённых JSON и IFC":"IFC-транслятор Archicad",Margin=new Thickness(0,0,0,5)});top.Children.Add(translators);
         if(resumeSession.Length>0)translators.Visibility=Visibility.Collapsed;
-        top.Children.Add(new TextBlock{Text=resumeSession.Length>0?"Сохранённый IFC используется повторно; отсутствующий экспортируется после сверки исходной модели. Откройте тот же PLN.":"Выбор категорий применяется к итоговым файлам и сборке. Служебный снимок исходного проекта сохраняется для проверки координат, связей и восстановления. Для окон и дверей в JSON нужны их стены. Во время чтения не редактируйте Archicad.",TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,6,0,0)});
+        top.Children.Add(new TextBlock{Text=resumeSession.Length>0?"При неполном чтении метаданные будут дозагружены после сверки модели. Если захват не завершён, откройте исходный PLN. Готовый IFC используется повторно.":"Отбор выполняется до чтения геометрии. Для привязки координат и проёмов могут понадобиться служебные стены. Во время экспорта не редактируйте Archicad.",TextWrapping=TextWrapping.Wrap,FontSize=12,Margin=new Thickness(0,6,0,0)});
+        if(resumeSession.Length==0)top.Children.Add(zoneDetails);
+        else if(File.Exists(Path.Combine(Path.GetDirectoryName(resumeSession)!,"capture.json")))
+        {
+            using var state=JsonDocument.Parse(File.ReadAllText(resumeSession));
+            if(!state.RootElement.B("preFilterIfc") && state.RootElement.TryGetProperty("layerCombination",out _))
+                top.Children.Add(prepareOnly);
+        }
         top.Children.Add(properties);
         top.Children.Add(gdl);
         if(resumeSession.Length>0){properties.Visibility=Visibility.Collapsed;gdl.Visibility=Visibility.Collapsed;}
         if(build)
         {
+            top.Children.Add(new TextBlock{Text="Режим сборки",Margin=new Thickness(0,6,0,4)});
+            assembly.Items.Add("Полная сборка — с выбором категорий");
+            assembly.Items.Add("Быстрый каркас — новый RVT с вырезами под двери и окна");
+            assembly.SelectedIndex=0;assembly.IsEnabled=Mode=="combined";top.Children.Add(assembly);
+            top.Children.Add(new TextBlock{Text="Для второго этапа оставьте все нужные категории экспорта. Позже откройте RVT и нажмите «Донасытить модель». Сохраните папку сеанса.",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,0,6)});
+            assembly.SelectionChanged+=(_,_)=>{if(BuildMode==AssemblyMode.Frame)newProject.IsChecked=true;newProject.IsEnabled=!busy && hasProject && BuildMode!=AssemblyMode.Frame;};
             top.Children.Add(new TextBlock{Text="Файл импортируемой модели RVT",Margin=new Thickness(0,4,0,4)});
-            outputPath.Text=defaultOutput=Path.Combine(ExchangeServices.Outputs,SessionPaths.OutputFileName("",DateTime.Now,candidate=>File.Exists(Path.Combine(ExchangeServices.Outputs,candidate))));
+            outputPath.Text=defaultOutput=ExchangeServices.DefaultModelPath("");
             var destination=new DockPanel{Margin=new Thickness(0,0,0,8)};DockPanel.SetDock(outputBrowse,Dock.Right);destination.Children.Add(outputBrowse);destination.Children.Add(outputPath);top.Children.Add(destination);
             outputBrowse.Click+=(_,_)=>{var dialog=new SaveFileDialog{Filter="Модель Revit|*.rvt",FileName=OutputPath,OverwritePrompt=false};if(dialog.ShowDialog(this)==true)outputPath.Text=dialog.FileName;};
             newProject.IsEnabled=hasProject;top.Children.Add(newProject);
@@ -101,22 +134,38 @@ internal sealed class ExchangeWindow : Window
         root.Children.Add(log);
         connect.Click+=async(_,_)=>await Connect();
         run.Click+=async(_,_)=>await Export();
-        cancel.Click+=(_,_)=>{if(busy){cancellation?.Cancel();cancel.IsEnabled=false;}else Close();};
+        cancel.Click+=(_,_)=>{
+            if(!busy){Close();return;}
+            if(restoringSelection){Log("Дождитесь окончания записи IFC и восстановления выделения в Archicad.");return;}
+            cancellation?.Cancel();cancel.IsEnabled=false;
+        };
         browse.Click+=(_,_)=>{var d=new OpenFileDialog{Filter="Шаблон Revit|*.rte",Title="Шаблон нового проекта"};if(d.ShowDialog(this)==true)template.Text=d.FileName;};
         newProject.Checked+=(_,_)=>{template.IsEnabled=true;browse.IsEnabled=true;outputPath.IsEnabled=true;outputBrowse.IsEnabled=true;};
         newProject.Unchecked+=(_,_)=>{template.IsEnabled=false;browse.IsEnabled=false;outputPath.IsEnabled=false;outputBrowse.IsEnabled=false;};
-        port.TextChanged+=(_,_)=>{connection=null;run.IsEnabled=false;};
+        port.TextChanged+=(_,_)=>{connection=null;run.IsEnabled=false;layerCombinations.IsEnabled=false;};
         Closing+=OnClosing;
         Loaded+=async(_,_)=>await Connect();
-        exportMode.SelectionChanged+=(_,_)=>{translators.IsEnabled=!busy && Mode!="json";properties.IsEnabled=!busy && Mode!="ifc";gdl.IsEnabled=properties.IsEnabled;run.Content=Mode=="ifc"?"Экспортировать IFC":build?"Экспортировать и собрать":"Экспортировать";};
+        void UpdateCategories()
+        {
+            bool byLayers=layerCombinations.SelectedItem is LayerCombinationOption layer && layer.Guid.Length>0;
+            scope.Visibility=byLayers && Mode=="ifc"?Visibility.Collapsed:Visibility.Visible;
+            scope.Header=byLayers?"Категории JSON и сборки":"Элементы экспорта — по умолчанию все";
+        }
+        layerCombinations.SelectionChanged+=(_,_)=>UpdateCategories();
+        exportMode.SelectionChanged+=(_,_)=>{UpdateCategories();assembly.IsEnabled=!busy && Mode=="combined";if(Mode!="combined")assembly.SelectedIndex=0;zoneDetails.IsEnabled=!busy && Mode!="ifc";translators.IsEnabled=!busy && Mode!="json";properties.IsEnabled=!busy && Mode!="ifc";gdl.IsEnabled=properties.IsEnabled;run.Content=Mode=="ifc"?"Экспортировать IFC":build?"Экспортировать и собрать":"Экспортировать";};
     }
     void Log(string line)=>Dispatcher.BeginInvoke(new Action(()=>{log.AppendText(line+Environment.NewLine);log.ScrollToEnd();}));
     void SetBusy(bool value)
     {
+        prepareOnly.IsEnabled=!value;
+        if(!value)restoringSelection=false;
         busy=value;connect.IsEnabled=!value;port.IsEnabled=!value;translators.IsEnabled=!value && resumeSession.Length==0;properties.IsEnabled=!value;gdl.IsEnabled=!value;
         exportMode.IsEnabled=!value && resumeSession.Length==0;categories.IsEnabled=!value && resumeSession.Length==0;
+        layerCombinations.IsEnabled=!value && connection!=null && resumeSession.Length==0 && layerCombinations.Items.Count>1;
         translators.IsEnabled=translators.IsEnabled && Mode!="json";properties.IsEnabled=properties.IsEnabled && Mode!="ifc";gdl.IsEnabled=properties.IsEnabled;
-        run.IsEnabled=!value && connection!=null;newProject.IsEnabled=!value && hasProject;
+        run.IsEnabled=!value && connection!=null;newProject.IsEnabled=!value && hasProject && BuildMode!=AssemblyMode.Frame;
+        zoneDetails.IsEnabled=!value && Mode!="ifc";
+        assembly.IsEnabled=!value && Mode=="combined";
         template.IsEnabled=!value && newProject.IsChecked==true;browse.IsEnabled=template.IsEnabled;
         outputPath.IsEnabled=!value && newProject.IsChecked==true;outputBrowse.IsEnabled=outputPath.IsEnabled;
         cancel.IsEnabled=true;cancel.Content=value?"Остановить":"Закрыть";progress.IsIndeterminate=value;
@@ -124,7 +173,7 @@ internal sealed class ExchangeWindow : Window
     async Task Connect()
     {
         if(busy)return;
-        connection=null;translators.Items.Clear();
+        connection=null;translators.Items.Clear();layerCombinations.Items.Clear();layerCombinations.IsEnabled=false;
         if(!int.TryParse(port.Text,out int number)||number<1024||number>65535){source.Text="Введите правильный порт Tapir.";return;}
         SetBusy(true);source.Text="Чтение открытого проекта Archicad…";
         cancellation=new CancellationTokenSource();
@@ -135,6 +184,7 @@ internal sealed class ExchangeWindow : Window
                 using var saved=JsonDocument.Parse(File.ReadAllText(resumeSession));connection=saved.RootElement.Clone();
                 var capturedProject=connection.Value.GetProperty("project");
                 source.Text=capturedProject.S("projectName")+"\nСохранённый снимок JSON + IFC. Archicad можно закрыть; контрольные суммы будут проверены перед подготовкой.";
+                if(connection.Value.TryGetProperty("layerCombination",out var capturedScope))source.Text+="\nКомбинация слоёв: "+capturedScope.S("name");
                 Log("Автономное продолжение сохранённого захвата. Подключение к Archicad не требуется.");return;
             }
             string result=Path.Combine(ExchangeServices.Sessions,"connection.json");Directory.CreateDirectory(ExchangeServices.Sessions);
@@ -142,8 +192,19 @@ internal sealed class ExchangeWindow : Window
             using var parsed=JsonDocument.Parse(File.ReadAllText(result));connection=parsed.RootElement.Clone();
             var info=connection.Value;var project=info.GetProperty("project");
             source.Text=project.S("projectName")+"\n"+project.S("projectPath")+"\nTapir: "+info.D("port")+" · окно: "+info.S("windowType");
-            if(outputPath.Text==defaultOutput)outputPath.Text=defaultOutput=Path.Combine(ExchangeServices.Outputs,SessionPaths.OutputFileName(project.S("projectName"),DateTime.Now,candidate=>File.Exists(Path.Combine(ExchangeServices.Outputs,candidate))));
+            if(outputPath.Text==defaultOutput)outputPath.Text=defaultOutput=ExchangeServices.DefaultModelPath(project.S("projectName"));
             foreach(var t in info.GetProperty("translators").EnumerateArray())translators.Items.Add(t.S("name"));
+            layerCombinations.Items.Add(new LayerCombinationOption("","Все слои"));
+            if(info.TryGetProperty("layerCombinations",out var combinations))
+                foreach(var combination in combinations.EnumerateArray())
+                    if(combination.S("guid").Length>0)
+                        layerCombinations.Items.Add(new LayerCombinationOption(combination.S("guid"),combination.S("name")));
+            layerCombinations.SelectedIndex=0;
+            if(info.S("activeLayerGuid").Length>0)
+                foreach(LayerCombinationOption option in layerCombinations.Items)
+                    if(string.Equals(option.Guid,info.S("activeLayerGuid"),StringComparison.OrdinalIgnoreCase))
+                    {layerCombinations.SelectedItem=option;break;}
+            if(info.S("layerCombinationsError").Length>0)Log("Список комбинаций слоёв недоступен: "+info.S("layerCombinationsError"));
             // Same preference as tools/revit_session.py choose_translator: exact geometry, then general export, then similar names.
             var available=translators.Items.Cast<string>().ToList();
             translators.SelectedItem=new[]{"Точный Экспорт Геометрии","Exact Geometry Export","Транслятор для Общего Экспорта","General Translator"}.FirstOrDefault(available.Contains)
@@ -159,12 +220,25 @@ internal sealed class ExchangeWindow : Window
     async Task Export()
     {
         if(busy || connection==null)return;
+        using var guard=new Mutex(false,@"Local\BotPlus.Ac2Revit.Export");
+        try{if(!guard.WaitOne(0)){Log("Экспорт уже выполняется в другом окне BotPlus. Дождитесь завершения.");return;}}
+        catch(AbandonedMutexException){ /* Previous process stopped. Ownership transferred to this thread. */ }
+        try{await RunExport();}
+        finally{guard.ReleaseMutex();}
+    }
+    async Task RunExport()
+    {
+        if(connection==null)return;
         if(resumeSession.Length==0 && Mode!="json" && translators.SelectedItem is not string){Log("Выберите IFC-транслятор.");return;}
         var selected=exportKinds.Where(p=>p.Value.IsChecked==true).Select(p=>p.Key).ToList();
+        if(Mode=="ifc" && layerCombinations.SelectedItem is LayerCombinationOption layer && layer.Guid.Length>0)
+            selected=exportKinds.Keys.ToList();
         if(resumeSession.Length==0 && Mode!="ifc" && selected.Contains("Mesh") && connection.Value.TryGetProperty("tapir",out var tapir)
             && Version.TryParse(tapir.S("version"),out var tapirVersion) && tapirVersion<new Version(1,8,0))
         {Log("Mesh → Топотело требует Tapir 1.8 или новее. Закройте Archicad, обновите Tapir установщиком BotPlus RT и откройте проект снова. Для переноса без рельефа можно снять флажок Mesh.");return;}
         if(resumeSession.Length==0 && selected.Count==0){Log("Выберите хотя бы одну категорию.");return;}
+        if(BuildMode==AssemblyMode.Frame && !selected.Intersect(ImportSelection.FrameKinds).Any())
+        {Log("Выберите категории каркаса.");return;}
         string translator=translators.SelectedItem as string??"";
         if(build && Mode!="ifc" && CreateNewProject && TemplatePath.Length>0 && !File.Exists(TemplatePath)){Log("Шаблон Revit не найден.");return;}
         if(build && CreateNewProject && Mode!="ifc")
@@ -175,19 +249,29 @@ internal sealed class ExchangeWindow : Window
         var info=connection.Value;
         string name=info.GetProperty("project").S("projectName","Archicad");
         string session=resumeSession.Length>0?Path.GetDirectoryName(resumeSession)!:ExchangeServices.NewSessionFolder(name);
+        string sessions=ExchangeServices.SessionsFor(session);
         var args=new List<string>{"export","--port",((int)info.D("port")).ToString(),"--project-id",info.S("projectId"),
             "--project-path",info.GetProperty("project").S("projectPath"),"--translator",translator,"--output",session,"--assets",ExchangeServices.Assets};
         if(properties.IsChecked==true)args.Add("--properties");
         if(gdl.IsChecked==true)args.Add("--gdl");
+        if(layerCombinations.SelectedItem is LayerCombinationOption combination && combination.Guid.Length>0)
+            args.AddRange(["--layer-combination",combination.Guid]);
+        if(zoneDetails.IsChecked==true)args.Add("--zone-relations");
         args.AddRange(["--mode",Mode,"--kinds"]);args.AddRange(selected);
         if(resumeSession.Length>0)args=["prepare","--session",resumeSession,"--port",((int)info.D("port")).ToString(),"--assets",ExchangeServices.Assets];
+        if(resumeSession.Length>0 && prepareOnly.Parent!=null && prepareOnly.IsChecked==true)args.Add("--prepare-only");
         SetBusy(true);cancellation=new CancellationTokenSource();
-        using var journal=new StreamWriter(Path.Combine(ExchangeServices.Sessions,"export-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff")+".log"),false,System.Text.Encoding.UTF8){AutoFlush=true};
         object sync=new();
         try
         {
-            Log("Новый сеанс: "+session);
-            await ExchangeServices.RunAsync("revit_session.py",args,line=>{lock(sync)journal.WriteLine(line);Log(line);},cancellation.Token);
+            Directory.CreateDirectory(sessions);
+            using var journal=new StreamWriter(Path.Combine(sessions,"export-"+DateTime.Now.ToString("yyyyMMdd-HHmmssfff")+".log"),false,System.Text.Encoding.UTF8){AutoFlush=true};
+            Log((resumeSession.Length>0?"Продолжение сеанса: ":"Новый сеанс: ")+session);
+            await ExchangeServices.RunAsync("revit_session.py",args,line=>{
+                if(line.StartsWith("IFC: проверка выделения",StringComparison.Ordinal))restoringSelection=true;
+                if(line.StartsWith("IFC: выделение восстановлено",StringComparison.Ordinal))restoringSelection=false;
+                lock(sync)journal.WriteLine(line);Log(line);
+            },cancellation.Token,sessions);
             using var state=JsonDocument.Parse(File.ReadAllText(Path.Combine(session,"session.json")));
             ExportFolder=Path.Combine(session,"export");
             if(state.RootElement.S("status")=="exported"){ExportOnly=true;DialogResult=true;return;}
@@ -203,7 +287,19 @@ internal sealed class ExchangeWindow : Window
                 Log("Сохранённый снимок: "+resumeSession+". Предыдущий готовый сеанс не изменён.");return;
             }
             if(state.RootElement.S("status")!="ready")throw new InvalidDataException("Сеанс ещё не готов к сборке.");
-            PipelinePath=ExchangeServices.LastSession();
+            string reportPath=Path.Combine(session,"source","export-report.json");
+            if(File.Exists(reportPath))
+            {
+                using var report=JsonDocument.Parse(File.ReadAllText(reportPath));
+                if(report.RootElement.TryGetProperty("relationCoverage",out var coverage))
+                {
+                    var gaps=coverage.EnumerateObject().Where(p=>p.Value.D("missing")>0)
+                        .Select(p=>$"{ImportSelection.Label(p.Name)} — {p.Value.D("missing")}").ToArray();
+                    if(gaps.Length>0)RelationWarning="Не все связи получены из Archicad. Проверьте границы помещений и привязки.\n"+
+                        string.Join("\n",gaps)+"\n\nОтчёт: "+reportPath;
+                }
+            }
+            PipelinePath=ExchangeServices.LastSession(sessions);
             if(!string.Equals(PipelinePath,Path.GetFullPath(state.RootElement.S("pipeline")),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Указатель последнего экспорта не совпал с текущим сеансом.");
             DialogResult=true;
         }

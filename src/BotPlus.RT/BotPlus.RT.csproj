@@ -4,19 +4,22 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>2.1.8</Version>
+    <Version>2.2.8</Version>
     <RevitInstallDir Condition="'$(RevitInstallDir)' == ''">C:\Program Files\Autodesk\Revit 2026</RevitInstallDir>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
-    <Reference Include="RevitAPI"><HintPath>$(RevitInstallDir)\RevitAPI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
-    <Reference Include="AdWindows"><HintPath>$(RevitInstallDir)\AdWindows.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
-    <Reference Include="RevitAPIUI"><HintPath>$(RevitInstallDir)\RevitAPIUI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
+    <Reference Include="Xceed.Wpf.AvalonDock"><HintPath>$(RevitInstallDir)\Xceed.Wpf.AvalonDock.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPI" Version="[2026.3.0]" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="Nice3point.Revit.Api.AdWindows" Version="[2026.3.0]" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="Nice3point.Revit.Api.RevitAPIUI" Version="[2026.3.0]" IncludeAssets="compile" PrivateAssets="all" />
     <ProjectReference Include="../../modules/codex-mcp/plugin/BP.Revit.AI.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../modules/ac2revit/revit/Ac2Revit/Ac2Revit.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../modules/ov/HeatLossViewer/HeatLossViewer.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../modules/openings/BotPlus.Openings.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="../../modules/eom/BotPlus.Eom.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../modules/hotkeys/BotPlus.Hotkeys.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup><Compile Include="../Shared/BotPlusUi.cs" Link="Shared/BotPlusUi.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../Shared/OutputPaths.cs" Link="Shared/OutputPaths.cs" /></ItemGroup>
 </Project>

@@ -7,13 +7,13 @@ using BotPlus.Openings.Core;
 namespace BotPlus.Openings;
 
 internal sealed record CrossingCandidate(string Key,string HostId,string LinkId,string CommunicationId,string Communication,string Host,
-    string LevelId,string LevelName,double LevelElevation,HoleGeometry Geometry,string State,string Kind="Отверстие")
+    string LevelId,string LevelName,double LevelElevation,HoleGeometry Geometry,string State,string Kind="Отверстие",string Rule="",bool IsPipe=false)
 {
     public bool CanCreate=>State=="Новое задание";
     public bool HasBody=>Kind=="Отверстие"&&State!="Новое задание"&&State!="Ранее удалено";
     public string Size=>Kind!="Отверстие"?"—":Geometry.Shape==HoleShape.Round?$"Ø{Geometry.Diameter:0.#}":$"{Geometry.Width:0.#} × {Geometry.Height:0.#}";
     public double Depth=>Geometry.Depth;
-    public string Signature=>HoleJson.Hash(new{Key,Geometry,LevelId});
+    public string Signature=>HoleJson.Hash(new{Key,Geometry,LevelId,Rule,IsPipe});
 }
 internal sealed record CrossingScan(List<CrossingCandidate> Candidates,List<string> Warnings,int Communications,int HostCount);
 internal static class HoleCrossings
@@ -71,7 +71,7 @@ internal static class HoleCrossings
                     var outer=mep.get_Parameter(mep is Pipe?BuiltInParameter.RBS_PIPE_OUTER_DIAMETER:BuiltInParameter.RBS_CONDUIT_OUTER_DIAM_PARAM);
                     if(outer is {HasValue:true}&&outer.AsDouble()>width)width=height=outer.AsDouble();
                 }
-                if(options.IncludeInsulation&&(mep is Pipe or Duct))
+                if(mep is Duct||options.IncludeInsulation&&mep is Pipe)
                     insulation=InsulationLiningBase.GetInsulationIds(doc,mep.Id).Select(doc.GetElement).OfType<InsulationLiningBase>().Select(i=>i.Thickness).DefaultIfEmpty(0).Max();
             }
             catch(Exception error){warnings.Add($"{mep.Id.Value}: не удалось прочитать профиль / изоляцию — {error.Message}");continue;}
@@ -104,8 +104,11 @@ internal static class HoleCrossings
                     if(new[]{entry,exit}.Any(p=>p.DistanceTo(line.GetEndPoint(0))<1e-6||p.DistanceTo(line.GetEndPoint(1))<1e-6))throw new InvalidOperationException("Коммуникация заканчивается внутри основы: сквозной проход не подтверждён.");
                     var center=(entry+exit)/2;var normalAxis=orientation==HoleOrientation.Wall?new XYZ(-Math.Sin(yaw),Math.Cos(yaw),0):XYZ.BasisZ;
                     double thickness=HoleMarkers.Mm(Math.Abs((exit-entry).DotProduct(normalAxis)));
+                    string rule=mep is Pipe?"Общие зазоры • труба без выбора строки СП":"Общие зазоры";
+                    var effective=mep is Duct?options.Standards.DuctOptions(options,round,insulation>0,
+                        Math.Abs(normalAxis.DotProduct(line.Direction))>1-1e-7,out rule):options;
                     var g=CrossingGeometry.Fit(Millimeters(center),Vector(line.Direction),Vector(connector.CoordinateSystem.BasisX),Vector(connector.CoordinateSystem.BasisY),
-                        HoleMarkers.Mm(width),HoleMarkers.Mm(height),round,HoleMarkers.Mm(insulation),thickness,orientation,yaw,options);
+                        HoleMarkers.Mm(width),HoleMarkers.Mm(height),round,HoleMarkers.Mm(insulation),thickness,orientation,yaw,effective);
                     var level=levels.LastOrDefault(l=>l.Elevation<=center.Z+1e-6)??levels[0];
                     if(host.Link.Length==0&&doc.GetElement(host.Element.LevelId) is Level hostLevel)level=hostLevel;
                     string key=CrossingGeometry.Key(host.Link,host.Element.UniqueId,mep.UniqueId);
@@ -113,7 +116,7 @@ internal static class HoleCrossings
                     // Manual tasks can also cover the crossing; compare in the task's own frame.
                     var covering=data.Holes.FirstOrDefault(h=>!h.Deleted&&!h.GeometryUnresolved&&(h.HostId.Length==0||h.HostId==host.Element.UniqueId&&h.HostLinkId==host.Link)&&Covers(h.Geometry,g));
                     string state=matching.Any(h=>h.Deleted)?"Ранее удалено":matching.Count>0?(matching.Any(h=>h.GeometryUnresolved)?"Проверить изменённое задание":covering!=null?"Есть задание":"Задание требует изменения"):covering!=null?"Покрыто ручным заданием":"Новое задание";
-                    result.Add(new(key,host.Element.UniqueId,host.Link,mep.UniqueId,$"{mep.Category.Name} · {mep.Id.Value}",$"{host.Element.Category?.Name} · {host.Element.Id.Value}",level.UniqueId,level.Name,HoleMarkers.Mm(level.Elevation),g,state));
+                    result.Add(new(key,host.Element.UniqueId,host.Link,mep.UniqueId,$"{mep.Category.Name} · {mep.Id.Value}",$"{host.Element.Category?.Name} · {host.Element.Id.Value}",level.UniqueId,level.Name,HoleMarkers.Mm(level.Elevation),g,state,Rule:rule,IsPipe:mep is Pipe));
                 }
                 catch(Exception error){warnings.Add($"{mep.Id.Value} → {host.Label}/{host.Element.Id.Value}: {error.Message}");}
             }
@@ -211,24 +214,33 @@ internal static class HoleCrossings
         var points=new List<XYZ>();foreach(double x in new[]{box.Min.X,box.Max.X})foreach(double y in new[]{box.Min.Y,box.Max.Y})foreach(double z in new[]{box.Min.Z,box.Max.Z})points.Add(transform.OfPoint(box.Transform.OfPoint(new XYZ(x,y,z))));
         return new(){Min=new(points.Min(p=>p.X),points.Min(p=>p.Y),points.Min(p=>p.Z)),Max=new(points.Max(p=>p.X),points.Max(p=>p.Y),points.Max(p=>p.Z))};
     }
-    internal static List<Hole> Create(Document doc,Registry data,CrossingOptions options,IReadOnlyCollection<ElementId>? selection,IReadOnlyList<CrossingCandidate> chosen,string discipline,IReadOnlyList<string>? linkOrder=null,IReadOnlyCollection<string>? architectLinks=null,Action<string,double>? progress=null,Func<bool>? cancelled=null)
+    internal static void ValidatePipeGroup(IReadOnlyList<CrossingCandidate> chosen,PipeRow row)
+    {
+        if(chosen.Count!=row.Count||chosen.Any(c=>!c.CanCreate||!c.IsPipe)||chosen.Select(c=>(c.LinkId,c.HostId)).Distinct().Count()!=1)
+            throw new InvalidOperationException($"Выберите новые пересечения труб с одной основой. Количество труб: {row.Count}.");
+    }
+    internal static List<Hole> Create(Document doc,Registry data,CrossingOptions options,IReadOnlyCollection<ElementId>? selection,IReadOnlyList<CrossingCandidate> chosen,string discipline,IReadOnlyList<string>? linkOrder=null,IReadOnlyCollection<string>? architectLinks=null,Action<string,double>? progress=null,Func<bool>? cancelled=null,PipeRow? pipeRow=null,bool swap=false)
     {
         HoleController.RequireProject(data);var actor=HoleStore.Actor(data);if(actor.Role is not (Role.Engineer or Role.Admin))throw new InvalidOperationException("Задания создаёт ИОС или администратор.");
         if(chosen.Count==0||chosen.Any(c=>!c.CanCreate)||chosen.Select(c=>c.Key).Distinct().Count()!=chosen.Count)throw new InvalidOperationException("Выберите строки со статусом «Новое задание».");
         if(architectLinks is {Count:>0}&&chosen.Any(c=>c.LinkId.Length>0&&!architectLinks.Contains(c.LinkId)))throw new InvalidOperationException("Часть выбранных строк относится к основам вне выбранной модели АР. Отметьте строки только по стенам и перекрытиям выбранной модели АР.");
         var fresh=Scan(doc,data,options,selection,linkOrder,progress,cancelled).Candidates.ToDictionary(c=>c.Key);
         if(chosen.Any(c=>!fresh.TryGetValue(c.Key,out var now)||!now.CanCreate||c.Signature!=now.Signature))throw new InvalidOperationException("Модель или параметры изменились после поиска. Обновите предварительный просмотр.");
-        var groups=options.MergeAdjacent?CrossingGeometry.GroupAdjacent(chosen.Select(c=>c.Geometry).ToList(),chosen.Select(c=>c.LinkId+"/"+c.HostId).ToList(),options.MergeGap)
+        if(pipeRow!=null)ValidatePipeGroup(chosen,pipeRow);
+        var groups=pipeRow!=null?new List<List<int>>{Enumerable.Range(0,chosen.Count).ToList()}:options.MergeAdjacent?CrossingGeometry.GroupAdjacent(chosen.Select(c=>c.Geometry).ToList(),chosen.Select(c=>c.LinkId+"/"+c.HostId).ToList(),options.MergeGap)
             :chosen.Select((_,i)=>new List<int>{i}).ToList();
         var created=new List<Hole>();
         foreach(var group in groups)
         {
             var items=group.Select(i=>chosen[i]).ToList();var item=items[0];
-            var geometry=items.Count==1?item.Geometry:CrossingGeometry.Union(items.Select(i=>i.Geometry).ToList());
+            var geometry=pipeRow!=null?options.Standards.FitPipes(pipeRow,items.Select(i=>i.Geometry).ToList(),swap):items.Count==1?item.Geometry:CrossingGeometry.Union(items.Select(i=>i.Geometry).ToList());
             var hole=HoleWorkflow.Create(data.Project!,actor,geometry,discipline,item.LevelId,item.LevelName,item.LevelElevation,HoleController.NextMark(data,discipline));
             hole.HostId=item.HostId;hole.HostLinkId=item.LinkId;hole.CommunicationId=item.CommunicationId;hole.CrossingKey=item.Key;
-            HoleWorkflow.Log(hole,actor,"Создано по пересечению",$"{item.Communication}; запас {options.Clearance:0.#}/{options.HeightClearance:0.#}/{options.DiameterClearance:0.#} мм; округление {options.Step:0.#} мм; изоляция {(options.IncludeInsulation?"учтена":"не учитывается")}");
-            if(items.Count>1)HoleWorkflow.Log(hole,actor,"Склеены примыкающие отверстия",string.Join("; ",items.Select(i=>i.Communication)));
+            string basis=pipeRow==null?string.Join(" / ",items.Select(i=>i.Rule).Distinct()):
+                $"СП 73.13330.2016, п. 4.5, прил. А • {pipeRow.Title} • {options.Standards.Size(pipeRow).A:g} × {options.Standards.Size(pipeRow).B:g} мм"+
+                (options.Standards.Size(pipeRow)!=pipeRow.Reference?" (проектная правка)":"")+(swap?" • оси поменяны":"");
+            HoleWorkflow.Log(hole,actor,"Создано по пересечению",$"{item.Communication}; {basis}; итог {hole.Size} мм; проектные запасы {options.Clearance:g}/{options.HeightClearance:g}/{options.DiameterClearance:g} мм; шаг {options.Step:g} мм; изоляция {(options.IncludeInsulation?"включена":"отключена")}");
+            if(items.Count>1)HoleWorkflow.Log(hole,actor,pipeRow==null?"Склеены примыкающие отверстия":"Общий проход труб",string.Join("; ",items.Select(i=>i.Communication)));
             data.Holes.Add(hole);created.Add(hole);
         }
         return created;

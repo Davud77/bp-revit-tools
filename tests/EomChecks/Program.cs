@@ -1,5 +1,37 @@
 using BotPlus.Eom.Core;
 
+if (OperatingSystem.IsWindows())
+{
+    // Frozen wire format from 2.1.16. Do not use the current writer to generate this fixture.
+    var folder = Directory.CreateTempSubdirectory("BotPlus-UGO-216-");
+    try
+    {
+        var metadata = """
+            [
+              {"File":"ВК\\Клапан.rfa","Name":"Клапан","Category":-2008055,"CategoryName":"Арматура трубопроводов","Length":150,"Modified":"2026-12-14T00:00:00Z","PreviewOffset":0,"PreviewSize":0},
+              {"File":"ОВ\\Второй.rfa","Name":"Клапан","Category":-2008055,"CategoryName":"Арматура трубопроводов","Length":151,"Modified":"2026-12-14T00:00:00Z","PreviewOffset":0,"PreviewSize":0}
+            ]
+            """u8.ToArray();
+        using (var writer = new BinaryWriter(File.Create(Path.Combine(folder.FullName, "BotPlus.UGO.index"))))
+        {
+            writer.Write("BUGOIDX1"u8);
+            writer.Write(Guid.NewGuid().ToByteArray());
+            writer.Write(metadata.Length);
+            writer.Write(metadata);
+        }
+        var library = EquipmentLibraryIndex.Open(folder.FullName)!;
+        string first = Path.Combine(folder.FullName, "ВК", "Клапан.rfa");
+        string second = Path.Combine(folder.FullName, "ОВ", "Второй.rfa");
+        Check(library.FilePath(library.Entries.First()) == first, "relative path from 2.1.16");
+        Check(library.ProjectFamilyPaths(-2008055, "клапан").ToHashSet().SetEquals([first, second]), "all matching files");
+        Check(library.ProjectFamilyPaths(-2008055, "Второй").Single() == second, "filename fallback");
+        Check(library.ProjectFamilyPaths(-1, "Клапан").Length == 0, "category mismatch");
+        Console.WriteLine("PASS UGO 2.1.16 index and Explorer paths");
+    }
+    finally { folder.Delete(true); }
+}
+if (args is ["--ugo-compat"]) return;
+
 PointLightingChecks.Run();
 
 static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }

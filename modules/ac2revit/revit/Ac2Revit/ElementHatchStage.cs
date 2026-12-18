@@ -58,7 +58,7 @@ public static class ElementHatchStage
         }
     }
     static bool SolidGeometry(GeometryElement? geometry)=>geometry!=null&&geometry.Any(g=>g is Solid s&&s.Volume>1e-9 || g is GeometryInstance instance&&SolidGeometry(instance.GetInstanceGeometry()));
-    public static Report PrepareAndRun(Document doc,Manifest manifest,string source,string rules,string folder,ImportSelection? selection=null)
+    public static Report PrepareAndRun(Document doc,Manifest manifest,string source,string rules,string folder,ImportSelection? selection=null,IReadOnlyDictionary<string,string>? singleMaterial=null,string mapping="")
     {
         Directory.CreateDirectory(folder);string catalog=Path.Combine(folder,"revit-catalog.json"),plan=Path.Combine(folder,"element-hatches.json");
         using(var sourceJson=JsonDocument.Parse(File.ReadAllText(source)))
@@ -74,14 +74,19 @@ public static class ElementHatchStage
         HatchMappingStage.Inventory(doc,manifest,catalog);
         ExchangeServices.Run("prepare_element_hatches.py",["--manifest",source,"--target",catalog,"--rules",rules,"--out",plan],
             line=>File.AppendAllText(Path.Combine(folder,"prepare.log"),line+Environment.NewLine));
-        return Run(doc,manifest,source,plan,Path.Combine(folder,"audit.json"),selection);
+        return Run(doc,manifest,source,plan,Path.Combine(folder,"audit.json"),selection,singleMaterial,mapping);
     }
-    public static Report Run(Document doc,Manifest manifest,string source,string input,string output,ImportSelection? selection=null)
+    public static Report Run(Document doc,Manifest manifest,string source,string input,string output,ImportSelection? selection=null,IReadOnlyDictionary<string,string>? singleMaterial=null,string mapping="")
     {
         var plan=JsonSerializer.Deserialize<Plan>(File.ReadAllText(input),Json.Options)??throw new InvalidDataException("Empty element hatch plan");
         using var stream=File.OpenRead(source);
         if(plan.Format!="ac2r.element-hatches/1"||plan.ProjectId!=manifest.Source.ProjectId
             ||!Convert.ToHexString(SHA256.HashData(stream)).Equals(plan.SourceManifestSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Different source element hatch snapshot");
+        if(selection!=null)
+        {
+            plan.Assignments.RemoveAll(a=>!selection.Includes(a.Kind));
+            plan.Issues.RemoveAll(i=>!selection.Includes(i.S("kind")));
+        }
         var records=manifest.Elements.ToDictionary(e=>e.SourceGuid,StringComparer.OrdinalIgnoreCase);var unique=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach(var a in plan.Assignments)
         {
@@ -99,21 +104,53 @@ public static class ElementHatchStage
                 ||!manifest.Fills.Any(f=>f.D("index")==row.SourceFillIndex&&f.GetProperty("attributeId").S("guid").Equals(row.SourceFillGuid,StringComparison.OrdinalIgnoreCase)))throw new InvalidDataException("Element fill differs from source");
         }
         var index=Storage.Index(doc,plan.ProjectId);var report=new Report{ProjectId=plan.ProjectId,Mode="elementHatches"};var audit=new List<object>();
+        // IFC DirectShapes have no native compound layers. Only apply a cut override
+        // when the source has one unambiguous material and a verified mapping.
+        var referenceCuts=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if(singleMaterial!=null && mapping.Length>0 && selection?.Mode!=AssemblyMode.Enrich)
+        {
+            var rows=HatchMappingStage.Load(manifest,source,mapping).Materials
+                .ToDictionary(row=>row.MaterialGuid,StringComparer.OrdinalIgnoreCase);
+            foreach(var e in manifest.Elements)
+            {
+                if(e.Kind is not ("Column" or "Beam" or "Wall" or "Slab") || selection!=null && !selection.Includes(e.Kind)
+                    || index.GetValueOrDefault(e.SourceGuid) is not DirectShape)continue;
+                if(!singleMaterial.TryGetValue(e.SourceGuid,out var material) || !rows.TryGetValue(material,out var row))
+                {
+                    report.Add(e.SourceGuid,"ElementHatch","partial","DirectShape: нет единственного подтверждённого материала среза. Общая заливка не назначена.");
+                    continue;
+                }
+                if(!unique.Add(e.SourceGuid+":cut"))continue;
+                referenceCuts.Add(e.SourceGuid);
+                plan.Assignments.Add(new Assignment{SourceGuid=e.SourceGuid,Kind=e.Kind,LevelKey=e.LevelKey,Slot="cut",Graphics=row});
+            }
+        }
         var views=new FilteredElementCollector(doc).OfClass(typeof(View)).Cast<View>().Where(v=>!v.IsTemplate&&v.AreGraphicsOverridesAllowed()).ToList();
         using var group=new TransactionGroup(doc,"Archicad per-element fill graphics");group.Start();
         try
         {
             using var transaction=new Transaction(doc,"Native element cover and cut fill overrides");transaction.Start();
-            HatchMappingStage.EnsurePatterns(doc,new HatchMappingStage.Plan{Materials=plan.Assignments.Select(a=>a.Graphics).ToList()});
+            HatchMappingStage.EnsurePatterns(doc,new HatchMappingStage.Plan{Materials=plan.Assignments
+                .Where(a=>!referenceCuts.Contains(a.SourceGuid) || a.Slot!="cut").Select(a=>a.Graphics).ToList()});
+            var ids=new Dictionary<HatchMappingStage.Row,(ElementId Foreground,ElementId Background)>();
             foreach(var a in plan.Assignments)
             {
                 if(selection!=null&&!selection.Includes(a.Kind))continue;
                 if(!index.TryGetValue(a.SourceGuid,out var element)){report.Add(a.SourceGuid,"ElementHatch","missing","Исходный элемент не представлен в Revit.");continue;}
-                var targets=a.Slot=="cover"?views.OfType<ViewPlan>().Where(v=>v.ViewType is ViewType.FloorPlan or ViewType.EngineeringPlan
+                bool referenceCut=a.Slot=="cut" && referenceCuts.Contains(a.SourceGuid);
+                var targets=a.Slot=="cover" || referenceCut?views.OfType<ViewPlan>().Where(v=>(v.ViewType is ViewType.FloorPlan or ViewType.EngineeringPlan)
+                    && (!referenceCut || v.Name.StartsWith("AC Plan ",StringComparison.Ordinal))
                     &&index.GetValueOrDefault(a.LevelKey) is Level level&&v.GenLevel?.Id==level.Id).Cast<View>().ToList():views;
                 if(targets.Count==0){report.Add(a.SourceGuid,"ElementHatch","missing","Нет подходящего вида для исходной штриховки.");continue;}
-                var fg=PatternId(doc,a.Graphics);var bg=HatchMappingStage.BackgroundId(doc,a.Graphics);
+                if(!ids.TryGetValue(a.Graphics,out var pair))
+                    ids[a.Graphics]=pair=(PatternId(doc,a.Graphics),HatchMappingStage.BackgroundId(doc,a.Graphics));
+                var (fg,bg)=pair;
                 bool cuttable=a.Slot!="cut"||a.Graphics.Match=="empty"||SolidGeometry(element.get_Geometry(new Options{DetailLevel=ViewDetailLevel.Fine}));
+                if(referenceCut && !cuttable)
+                {
+                    report.Add(a.SourceGuid,"ElementHatch","partial","DirectShape без тела Solid. Штриховка среза на плане не подтверждена.",element.UniqueId);
+                    continue;
+                }
                 foreach(var view in targets)
                 {
                     string key="element-hatch:"+a.SourceGuid+":"+view.UniqueId+":"+a.Slot;var state=index.GetValueOrDefault(key) as DataStorage;
@@ -125,11 +162,13 @@ public static class ElementHatchStage
                         {report.Add(a.SourceGuid,"ElementHatch","conflict","Сохранены изменения графики или изменилось исходное назначение: "+view.Name,element.UniqueId);continue;}
                     }
                     else if(HasOverride(current,a.Slot)){report.Add(a.SourceGuid,"ElementHatch","conflict","На виде уже есть пользовательское переопределение: "+view.Name,element.UniqueId);continue;}
-                    Set(current,a,fg,bg);view.SetElementOverrides(element.Id,current);
+                    Set(current,a,fg,bg);
+                    if(before!=Json.Hash(State(current,a.Slot)))view.SetElementOverrides(element.Id,current);
                     using var readback=view.GetElementOverrides(element.Id);string after=Json.Hash(State(readback,a.Slot));
                     if(after!=Json.Hash(State(current,a.Slot)))throw new InvalidDataException("Native element fill readback differs");
                     if(state==null){state=DataStorage.Create(doc);index.Add(key,state);}
-                    Storage.Tag(state,plan.ProjectId,key,Json.Hash(a),JsonSerializer.Serialize(new{stateHash=after},Json.Options));
+                    if(before!=after || Storage.Read(state)==null)
+                        Storage.Tag(state,plan.ProjectId,key,Json.Hash(a),JsonSerializer.Serialize(new{stateHash=after},Json.Options));
                     audit.Add(new{sourceGuid=a.SourceGuid,kind=a.Kind,slot=a.Slot,elementId=element.Id.Value,viewId=view.Id.Value,viewName=view.Name,cuttable,state=State(readback,a.Slot)});
                     report.Add(a.SourceGuid,"ElementHatch",!cuttable?"partial":before==after?"unchanged":"updated",
                         a.Slot+": "+view.Name+(cuttable?"":". У элемента нет режущегося Solid; видимость штриховки среза не подтверждена."),element.UniqueId);

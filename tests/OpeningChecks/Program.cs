@@ -4,6 +4,19 @@ var project=new HoleProject();var engineer=new Actor("engineer",Role.Engineer);v
 void Check(bool condition,string message){if(!condition)throw new Exception(message);}
 void Denied(Action action){try{action();}catch(InvalidOperationException){return;}throw new Exception("Forbidden action allowed");}
 Hole New()=>HoleWorkflow.Create(project,engineer,new HoleGeometry{X=100,Y=200,Z=1000},"ОВ","l1","Этаж 1",0);
+var original=new HoleGeometry{Width=450,Height=600,X=15,Y=12,Z=90,Yaw=1,Depth=340};
+var circle=HoleDimensions.ConvertShape(original,HoleShape.Round);
+Check(circle==original with{Shape=HoleShape.Round,Diameter=600},"Shape conversion changed placement");
+Check(HoleDimensions.ConvertShape(circle,HoleShape.Rectangle)==original with{Width=600,Diameter=600},"Square conversion");
+foreach(var input in new[]{"Ø820,5","820.5","⌀ 820,5"})
+    Check(HoleDimensions.Parse(original,input)==original with{Shape=HoleShape.Round,Diameter=820.5},"Diameter input");
+foreach(var input in new[]{"1000 × 700","1000х700","1000X700","1000*700"})
+    Check(HoleDimensions.Parse(circle,input)==circle with{Shape=HoleShape.Rectangle,Width=1000,Height=700},"Rectangle input");
+foreach(var input in new[]{"","Ø1x2","0","100001","1x","-5","5x5x5","NaN","1,2.3"})Denied(()=>HoleDimensions.Parse(original,input));
+var fillTarget=original with{Depth=590,X=44,Orientation=HoleOrientation.Floor};
+Check(HoleDimensions.CopySize(fillTarget,circle)==fillTarget with{Shape=HoleShape.Round,Diameter=600},"Fill disturbed depth or position");
+Check(HoleDimensions.CopySize(circle,fillTarget)==original with{Diameter=600},"Rectangle fill");
+Console.WriteLine("PASS registry dimensions, conversion and fill");
 var hole=New();HoleWorkflow.Approve(hole,engineer,Role.Engineer);HoleWorkflow.Approve(hole,architect,Role.Architect);HoleWorkflow.Approve(hole,structural,Role.Structural);
 Check(hole.FullyApproved,"Three approvals required");Denied(()=>HoleWorkflow.Unapprove(hole,engineer,Role.Architect));
 HoleWorkflow.Comment(hole,engineer,"Keep approvals");Check(hole.FullyApproved,"Comment reset approvals");
@@ -59,3 +72,30 @@ Check(groups.Count==3&&groups[0].SequenceEqual([0,1])&&groups[1].SequenceEqual([
 Check(CrossingGeometry.GroupAdjacent([h1,h2],["a","a"],0).Count==2,"Gap larger than the join distance keeps holes apart");
 var union=CrossingGeometry.Union([h1,h2]);Check(Math.Abs(union.Width-450)<1e-6&&Math.Abs(union.X-125)<1e-6&&Math.Abs(union.Height-200)<1e-6,"Union spans both holes: "+union.Width+" at "+union.X);
 Console.WriteLine("PASS size rules, independent clearances, minimum size and adjacent-hole grouping");
+
+var sp=new OpeningStandards();
+var vent=sp.DuctOptions(rules,false,false,true,out var note);
+var ductSize=CrossingGeometry.Fit(new(0,0,1500),new(0,1,0),new(1,0,0),new(0,0,1),400,200,false,0,300,HoleOrientation.Wall,0,vent);
+Check(ductSize.Width==550&&ductSize.Height==350&&note.Contains("СП 73"),"SP rectangular duct");
+var roundVent=sp.DuctOptions(rules,true,false,true,out _);
+var circularSize=CrossingGeometry.Fit(new(0,0,1500),new(0,1,0),new(1,0,0),new(0,0,1),400,400,true,0,300,HoleOrientation.Wall,0,roundVent);
+Check(circularSize.Diameter==550,"SP round duct");
+Check(sp.DuctOptions(rules,true,true,true,out _)==rules&&sp.DuctOptions(rules,true,false,false,out _)==rules,"Unresolved duct cases");
+Check((sp with{UseDuctTable=false}).DuctOptions(rules,false,false,true,out _)==rules,"Project override");
+Check(OpeningStandards.Pipes.Select(r=>r.Id).Distinct().Count()==21,"Pipe rows");
+var paired=OpeningStandards.Pipes.Single(r=>r.Id=="water2");
+var small=h1 with{Width=50,Height=50};
+var pair=sp.FitPipes(paired,[small,small with{X=75}],false);
+Check(pair.Width==200&&pair.Height==100&&pair.X==37.5,"Two pipes");
+Check(sp.FitPipes(paired,[small,small with{X=250}],true).Width==300,"Do not crop pipe groups");
+Denied(()=>sp.FitPipes(paired,[small],false));
+Denied(()=>(sp with{HeightAddition=-1}).Validate());
+var checkHole=New();
+Check(sp.ConcreteChecks([checkHole]).Count==0,"300 mm excluded");
+checkHole.Geometry=checkHole.Geometry with{Shape=HoleShape.Round,Diameter=301};
+Check(sp.ConcreteChecks([checkHole]).Count==1,"Diameter above 300");
+sp.Overrides.Add("water2",new(210,135));
+var restored=System.Text.Json.JsonSerializer.Deserialize<CrossingOptions>(System.Text.Json.JsonSerializer.Serialize(rules with{Standards=sp}))!;
+Check(restored.Standards.Size(paired)==new OpeningSize(210,135)&&paired.Reference.A==200,"Personal override persistence");
+Check(System.Text.Json.JsonSerializer.Deserialize<CrossingOptions>("{}")!.Standards.RoundAddition==150,"Existing settings");
+Console.WriteLine("PASS SP 73 duct and pipe sizes, unresolved cases, SP 430 threshold, persistence");

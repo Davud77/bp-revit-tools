@@ -12,13 +12,14 @@ internal sealed class SettingsWindow : Window
     readonly RadioButton light = new() { Content = "Светлая", Margin = new Thickness(0, 4, 0, 4) };
     readonly RadioButton dark = new() { Content = "Тёмная", Margin = new Thickness(0, 4, 0, 4) };
     readonly Dictionary<string, CheckBox> panels = [];
+    internal ViewTabOptions ViewTabs { get; } = ViewTabOptions.Load();
 
     internal string ThemeMode => light.IsChecked == true ? BotPlusSettings.Light : dark.IsChecked == true ? BotPlusSettings.Dark : BotPlusSettings.Follow;
     internal IReadOnlyList<string> HiddenPanels => BotPlusSettings.Panels.Where(name => panels[name].IsChecked != true).ToArray();
 
     internal SettingsWindow()
     {
-        Title = "BotPlus RT — Настройки"; Width = 560; Height = 470; MinWidth = 480; MinHeight = 400;
+        Title = "BotPlus RT — Настройки"; Width = 710; Height = Math.Min(820, SystemParameters.WorkArea.Height * .93); MinWidth = 610; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner; ShowInTaskbar = false;
         BotPlusTheme.Apply(this);
         var root = new DockPanel { Margin = new Thickness(14) }; Content = root;
@@ -51,7 +52,9 @@ internal sealed class SettingsWindow : Window
             panels[name] = box; ribbon.Children.Add(box);
         }
         ribbon.Children.Add(Hint("После нажатия «ОК» лента обновится. Перезапустите Revit, чтобы применить новый состав модулей. Панель «BotPlus» доступна всегда."));
-        tabs.Items.Add(new TabItem { Header = "Модули", Content = ribbon });
+        tabs.Items.Add(new TabItem { Header = "Модули", Content = new ScrollViewer { Content = ribbon, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+
+        tabs.Items.Add(new TabItem { Header = "Вкладки видов", Content = new ViewTabSettings(ViewTabs) });
 
         // О плагине.
         var about = new StackPanel { Margin = new Thickness(8, 6, 8, 8) };

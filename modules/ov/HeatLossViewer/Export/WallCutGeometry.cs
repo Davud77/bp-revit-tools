@@ -7,7 +7,7 @@ public static class WallCutGeometry
 {
     private static double M(double v) => UnitUtils.ConvertFromInternalUnits(v, UnitTypeId.Meters);
     private static double Area(double v) => UnitUtils.ConvertFromInternalUnits(v, UnitTypeId.SquareMeters);
-    public static List<Solid> Solids(Element element)
+    public static Solid? WallSolid(Element element)
     {
         using var options = new Options { DetailLevel = ViewDetailLevel.Fine, IncludeNonVisibleObjects = false };
         var result = new List<Solid>();
@@ -19,36 +19,60 @@ public static class WallCutGeometry
         }
         var geometry = element.get_Geometry(options);
         if (geometry is not null) Read(geometry);
-        return result;
+        if (result.Count <= 1) return result.FirstOrDefault();
+
+        Solid? merged = null;
+        try
+        {
+            for (int i = 1; i < result.Count; i++)
+            {
+                var next = BooleanOperationsUtils.ExecuteBooleanOperation(merged ?? result[0], result[i], BooleanOperationsType.Union);
+                merged?.Dispose();
+                merged = next;
+            }
+            var wall = merged;
+            merged = null;
+            return wall;
+        }
+        finally
+        {
+            merged?.Dispose();
+            foreach (var solid in result) solid.Dispose();
+        }
     }
 
     public static List<double[]> Triangles(Face face, Transform transform)
     {
         using var mesh = face.Triangulate();
-        var triangles = new List<double[]>();
-        for (int i=0;i<mesh.NumTriangles;i++)
+        return Triangles(mesh, transform);
+    }
+
+    public static List<double[]> Triangles(Mesh mesh, Transform transform)
+    {
+        int count = mesh.NumTriangles;
+        var triangles = new List<double[]>(count);
+        for (int i = 0; i < count; i++)
         {
-            var t=mesh.get_Triangle(i);var points=new List<double>();
-            for(int j=0;j<3;j++) { var p=transform.OfPoint(t.get_Vertex(j));points.AddRange(new[]{M(p.X),M(p.Y),M(p.Z)}); }
-            triangles.Add(points.ToArray());
+            var triangle = mesh.get_Triangle(i);
+            var points = new double[9];
+            for (int j = 0; j < 3; j++)
+            {
+                var point = transform.OfPoint(triangle.get_Vertex(j));
+                points[j * 3] = M(point.X);
+                points[j * 3 + 1] = M(point.Y);
+                points[j * 3 + 2] = M(point.Z);
+            }
+            triangles.Add(points);
         }
         return triangles;
     }
 
-    public static bool Apply(SurfaceData surface, Face boundary, List<Solid> wallSolids, Transform transform)
+    public static bool Apply(SurfaceData surface, Face boundary, Solid? wall, Transform transform)
     {
-        if (boundary is not PlanarFace plane || wallSolids.Count == 0) return false;
+        if (boundary is not PlanarFace plane || wall is null) return false;
         // The room normal points into the bounding wall. Stay on that side of the finish face.
         double depth = UnitUtils.ConvertToInternalUnits(.01,UnitTypeId.Meters);
         using var slice=GeometryCreationUtilities.CreateExtrusionGeometry(boundary.GetEdgesAsCurveLoops(),plane.FaceNormal,depth);
-        Solid? wall=null;
-        foreach(var solid in wallSolids)
-        {
-            if(wall is null) wall=SolidUtils.CreateTransformed(solid,Transform.Identity);
-            else { var previous=wall;wall=BooleanOperationsUtils.ExecuteBooleanOperation(previous,solid,BooleanOperationsType.Union);previous.Dispose(); }
-        }
-        if(wall is null) return false;
-        using(wall)
         using(var intersection=BooleanOperationsUtils.ExecuteBooleanOperation(slice,wall,BooleanOperationsType.Intersect))
         using(var difference=BooleanOperationsUtils.ExecuteBooleanOperation(slice,wall,BooleanOperationsType.Difference))
         {
@@ -72,8 +96,9 @@ public static class WallCutGeometry
             }
             // The area balance must hold before replacing the gross wall by a net mesh.
             if(Math.Abs(net+cuts.Sum(c=>c.Area)-surface.GrossArea)>.01) return false;
+            var netTriangles = faces.SelectMany(f => Triangles(f, transform)).ToList();
             surface.NetArea=net;surface.AreaSource="revit-solid-intersection";
-            surface.Triangles=faces.SelectMany(f=>Triangles(f,transform)).ToList();surface.Cuts=cuts;
+            surface.Triangles=netTriangles;surface.Cuts=cuts;
             return true;
         }
     }

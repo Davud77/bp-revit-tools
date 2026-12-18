@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RevitInstallDir Condition="'$(RevitInstallDir)' == ''">C:\Program Files\Autodesk\Revit 2026</RevitInstallDir>
     <AssemblyName>Ac2Revit</AssemblyName>
-    <Version>0.47.0</Version>
+    <Version>0.48.0</Version>
     <Product>BotPlus Ac2Revit</Product>
     <Description>Deterministic Archicad to Revit translator</Description>
   </PropertyGroup>
@@ -14,5 +14,8 @@
     <Reference Include="RevitAPI"><HintPath>$(RevitInstallDir)\RevitAPI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
     <Reference Include="RevitAPIUI"><HintPath>$(RevitInstallDir)\RevitAPIUI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
   </ItemGroup>
-  <ItemGroup><Compile Include="../../../../src/Shared/BotPlusUi.cs" Link="Shared/BotPlusUi.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Remove="Contract.cs;SessionPaths.cs;ImportSelection.cs;ExchangeServices.cs;ExchangeWindow.cs;RibbonIcons.cs" />
+    <ProjectReference Include="../../core/BotPlus.Ac2Revit.Core.csproj" />
+  </ItemGroup>
 </Project>

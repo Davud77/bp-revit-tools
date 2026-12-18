@@ -64,10 +64,7 @@ public sealed class App : IExternalApplication
             B("Report", "Отчёты", typeof(ReportCommand), Planned.Tip(Planned.Report)));
 
         Etm = new EtmPane();
-        Equipment = new EquipmentPane(app.MainWindowHandle);
-        app.RegisterDockablePane(EquipmentPaneId, "BotPlus База УГО", Equipment);
-        app.ViewActivated += OnViewActivated;
-        Queue = new RevitQueue();
+        RoomLightingContext.Attach(app);
         RouteService.Register(app);
         app.Idling += RouteService.OnIdling;
         app.Idling += RouteTools.OnIdling;
@@ -81,7 +78,7 @@ public sealed class App : IExternalApplication
     }
 
     /// <summary>База УГО следует за активным проектом.</summary>
-    static void OnViewActivated(object? sender, Autodesk.Revit.UI.Events.ViewActivatedEventArgs e)
+    internal static void OnViewActivated(object? sender, Autodesk.Revit.UI.Events.ViewActivatedEventArgs e)
     {
         try { Equipment?.Follow(e.Document); } catch (Exception error) { System.Diagnostics.Trace.WriteLine(error); }
     }
@@ -105,17 +102,11 @@ public sealed class App : IExternalApplication
         app.ControlledApplication.DocumentChanged -= OnEtmDocumentChanged;
         app.Idling -= OnEtmIdling;
         RouteTools.Shutdown();
-        if (Equipment is { } equipment)
-        {
-            equipment.Close();
-            Equipment = null;
-        }
-        app.ViewActivated -= OnViewActivated;
+        RoomLightingContext.Detach(app);
         app.SelectionChanged -= RouteService.OnSelectionChanged;
         RouteOptionsBar.Stop();
         RouteService.Unregister();
         Indicators.Disable();
-        Queue?.Dispose(); Queue = null;
         return Result.Succeeded;
     }
 }
@@ -174,3 +165,32 @@ internal static class Planned
 [Transaction(TransactionMode.Manual)] public sealed class SpecCommand : PlannedCommand { protected override (string, string, string) Info => Planned.Spec; }
 [Transaction(TransactionMode.Manual)] public sealed class ReportCommand : PlannedCommand { protected override (string, string, string) Info => Planned.Report; }
 [Transaction(TransactionMode.Manual)] public sealed class CombCommand : PlannedCommand { protected override (string, string, string) Info => Planned.Comb; }
+
+public sealed class EquipmentApp : IExternalApplication
+{
+    public Result OnStartup(UIControlledApplication app)
+    {
+        var panel = app.CreateRibbonPanel("BotPlus RT", "Семейства");
+        panel.AddItem(new PushButtonData("BotPlusEomEquipmentMain", "База\nУГО",
+            typeof(EquipmentCommand).Assembly.Location, typeof(EquipmentCommand).FullName!)
+        {
+            AvailabilityClassName = typeof(EomAvailable).FullName!,
+            ToolTip = "Семейства проекта и библиотеки. Загрузка, размещение и фильтр по разделам."
+        });
+        App.Queue = new RevitQueue();
+        App.Equipment = new EquipmentPane(app.MainWindowHandle);
+        app.RegisterDockablePane(App.EquipmentPaneId, "BotPlus База УГО", App.Equipment);
+        app.ViewActivated += App.OnViewActivated;
+        return Result.Succeeded;
+    }
+
+    public Result OnShutdown(UIControlledApplication app)
+    {
+        app.ViewActivated -= App.OnViewActivated;
+        App.Equipment?.Close();
+        App.Equipment = null;
+        App.Queue?.Dispose();
+        App.Queue = null;
+        return Result.Succeeded;
+    }
+}

@@ -43,8 +43,10 @@ public sealed class Importer
         Report = new() { ProjectId = project };
         basicColumns = new(doc, config, geometry, manifest.Coordinates.Transform, project, Report);
     }
-    string ElementHash(ElementRecord e) => Json.Hash(new { e.ContentHash, e.Kind, e.LevelKey, e.Mark, e.Dependencies,
-        e.Status, e.Payload, e.Raw, manifest.Coordinates.Transform, Config = config });
+    string ElementHash(ElementRecord e) => ElementHash(e, manifest.Coordinates.Transform, config);
+    internal static string ElementHash(ElementRecord e, RigidTransform transform, ImportConfig config) =>
+        Json.Hash(new { e.ContentHash, e.Kind, e.LevelKey, e.Mark, e.Dependencies, e.Status, e.Payload, e.Raw,
+            Transform = transform, Config = config });
     HashSet<string>? occupiedNames;
     string Name(string value)
     {
@@ -233,6 +235,8 @@ public sealed class Importer
                 if(batch.Count>=ElementBatchSize)CommitBatch(batch);
             }
             CommitBatch(batch);
+            if(finalizeJoins && config.AllowPartial && (kinds==null || kinds.Contains("Mesh")))
+                Report.Items.AddRange(TerrainSurfaceFallback.Run(doc,manifest,config).Items);
             if (!wallsConnected && config.ConnectWalls && finalizeJoins) ConnectWalls();
             group.Assimilate();
         }
@@ -241,7 +245,7 @@ public sealed class Importer
             group.RollBack();
             // Previously committed inner transactions are also undone by the group.
             for (int i = 0; i < Report.Items.Count; i++)
-                if (Report.Items[i].Status == "created") Report.Items[i] = Report.Items[i] with { Status = "rolledBack", RevitUniqueId = "" };
+                if (Report.Items[i].Status is "created" or "retained") Report.Items[i] = Report.Items[i] with { Status = "rolledBack", RevitUniqueId = "" };
             throw;
         }
         if(kinds==null || kinds.Contains("Dimension"))Report.Items.AddRange(NativeDimensionStage.Run(doc,manifest,Progress,AnnotationUi).Items);
@@ -414,7 +418,7 @@ public sealed class Importer
     void ConnectWalls()
     {
         Progress?.Invoke("wallTopology",0,hosts.Values.Count(e=>e is Wall));
-        new WallConnector(doc,config,Report,manifest.Coordinates.Transform,Progress).Run(hosts,manifest.Elements);
+        new WallConnector(doc,config,Report,manifest.Coordinates.Transform,Progress).Run(hosts,manifest);
     }
     void Materials()
     {
@@ -557,7 +561,7 @@ public sealed class Importer
                     if(p.S("referenceLine") is "Center" or "CoreCenter")throw new InvalidDataException("Reference-line offset is not active on a center line");
                 }
             }
-            else _ = geometry.Loops(p.GetProperty("loops").Read<List<List<Edge>>>(), 0);
+            else _ = geometry.SlabLoops(p.GetProperty("loops").Read<List<List<Edge>>>(), 0);
         }
         else if (e.Kind is "Door" or "Window")
         {
@@ -658,7 +662,7 @@ public sealed class Importer
                 result = wall; break;
             case "Slab":
                 if (!types.TryGetValue(p.S("typeKey"), out var ft)) throw new InvalidDataException("Floor type blocked");
-                var loops = geometry.Loops(p.GetProperty("loops").Read<List<List<Edge>>>(), level.Elevation);
+                var loops = geometry.SlabLoops(p.GetProperty("loops").Read<List<List<Edge>>>(), level.Elevation);
                 if (!BoundaryValidation.IsValidHorizontalBoundary(loops)) throw new InvalidDataException("Invalid/intersecting floor boundary");
                 var floor = Floor.Create(doc, loops, ft.Id, level.Id);
                 Set(floor, BuiltInParameter.FLOOR_HEIGHTABOVELEVEL_PARAM, Geometry.Feet(p.D("topOffset")));

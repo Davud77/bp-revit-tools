@@ -7,7 +7,11 @@ namespace Ac2Revit;
 public sealed class BasicColumnAdapter(Document doc, ImportConfig config, Geometry geometry, RigidTransform transform, string project, Report report,bool nominalOnly=false)
 {
     readonly Dictionary<string,FamilySymbol> types = new();
-    static string Section(ElementRecord e) => Json.Hash(new{width=e.Payload.GetProperty("details").D("width"),depth=e.Payload.GetProperty("details").D("depth")});
+    static string Section(ElementRecord e)
+    {
+        var d=e.Payload.GetProperty("details");
+        return Json.Hash(new{width=d.D("width"),depth=d.D("depth"),material=d.GetProperty("buildingMaterialId").S("guid").ToUpperInvariant()});
+    }
     public void Validate(ElementRecord e)
     {
         var p=e.Payload;var d=p.GetProperty("details");
@@ -27,6 +31,10 @@ public sealed class BasicColumnAdapter(Document doc, ImportConfig config, Geomet
     public void Prepare(IEnumerable<ElementRecord> columns)
     {
         var selected=columns.ToList();if(selected.Count==0)return;
+        // This is the stock adapter. An offline session can point at another
+        // installation or a source checkout. Load only the packaged RFA.
+        if(string.Equals(Path.GetFileName(config.ColumnFamilyFile),"AC2R_RectangularColumn.rfa",StringComparison.OrdinalIgnoreCase))
+            config.ColumnFamilyFile=Path.Combine(ExchangeServices.Assets,"AC2R_RectangularColumn.rfa");
         if(!File.Exists(config.ColumnFamilyFile))throw new FileNotFoundException("Column family file missing",config.ColumnFamilyFile);
         string root=Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(App).Assembly.Location)!,"..",".."))+Path.DirectorySeparatorChar;
         if(!Path.GetFullPath(config.ColumnFamilyFile).StartsWith(root,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Generated column family input must be inside workspace");
@@ -46,6 +54,7 @@ public sealed class BasicColumnAdapter(Document doc, ImportConfig config, Geomet
         foreach(var e in selected.GroupBy(Section).Select(g=>g.First()))
         {
             Validate(e);var d=e.Payload.GetProperty("details");string name=FormattableString.Invariant($"АС Колонна {d.D("width")*1000:G8} × {d.D("depth")*1000:G8} мм")+(nominalOnly?" (номинальная)":"");
+            name+=" "+Section(e)[..10];
             var symbol=family.GetFamilySymbolIds().Select(id=>(FamilySymbol)doc.GetElement(id)).SingleOrDefault(s=>s.Name==name) ?? (FamilySymbol)first.Duplicate(name);
             void Size(string parameterName,double meters)
             {
@@ -63,16 +72,17 @@ public sealed class BasicColumnAdapter(Document doc, ImportConfig config, Geomet
         if(!symbol.IsActive){symbol.Activate();doc.Regenerate();}
         var source=d.GetProperty("origin").Read<Point>();source.Z=d.D("zCoordinate");var position=geometry.Xyz(source);
         var instance=doc.Create.NewFamilyInstance(position,symbol,level,StructuralType.Column);
-        void Id(BuiltInParameter id,ElementId value){var p=instance.get_Parameter(id);if(p==null || p.IsReadOnly || !p.Set(value))throw new InvalidDataException("Column constraint unavailable: "+id);}
-        void Length(BuiltInParameter id,double value){var p=instance.get_Parameter(id);if(p==null || p.IsReadOnly || !p.Set(value))throw new InvalidDataException("Column offset unavailable: "+id);}
+        void Id(BuiltInParameter id,ElementId value){var p=instance.get_Parameter(id);if(p is {IsReadOnly:false} && p.AsElementId()!=value)p.Set(value);if(p==null || p.AsElementId()!=value)throw new InvalidDataException("Column constraint unavailable: "+id);}
+        void Length(BuiltInParameter id,double value){var p=instance.get_Parameter(id);if(p is {IsReadOnly:false} && Math.Abs(p.AsDouble()-value)>1e-9)p.Set(value);if(p==null || Math.Abs(p.AsDouble()-value)>1e-9)throw new InvalidDataException("Column offset unavailable: "+id);}
         Id(BuiltInParameter.FAMILY_BASE_LEVEL_PARAM,level.Id);Id(BuiltInParameter.FAMILY_TOP_LEVEL_PARAM,level.Id);
         Length(BuiltInParameter.FAMILY_BASE_LEVEL_OFFSET_PARAM,position.Z-level.Elevation);
         Length(BuiltInParameter.FAMILY_TOP_LEVEL_OFFSET_PARAM,position.Z-level.Elevation+Geometry.Feet(d.D("height")));
         ElementTransformUtils.RotateElement(doc,instance.Id,Line.CreateBound(position,position+XYZ.BasisZ),d.D("axisRotationAngle")+transform.RotationRadians);
         string materialKey=d.GetProperty("buildingMaterialId").S("guid").ToUpperInvariant();
         if(!materials.TryGetValue(materialKey,out var material))throw new InvalidDataException("Column building material missing");
-        var mp=instance.get_Parameter(BuiltInParameter.STRUCTURAL_MATERIAL_PARAM);
-        if(mp==null || mp.IsReadOnly || !mp.Set(material.Id))throw new InvalidDataException("Column structural material unavailable");
+        StructureGeometry.DetachAutomaticJoins(doc,instance);
+        if(!StructureGeometry.AssignMaterial(doc,instance,material))
+            report.Add(e.SourceGuid,"ColumnMaterial","partial","Материал не подтверждён на экземпляре и типе. Геометрия проверяется отдельно.");
         doc.Regenerate();CheckGeometry(instance,e);
         report.Add(e.SourceGuid,"Column",nominalOnly?"nominalGeometryVerified":"geometryVerified",nominalOnly?"Native rectangular prism checked against API nominal dimensions only; source net shape/cuts are not verified by IFC.":"Native family solid bounds and volume match the prechecked IFC rectangular prism; this adapter excludes profiles/cuts/slants.",instance.UniqueId);
         return instance;

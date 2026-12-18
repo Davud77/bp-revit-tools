@@ -8,6 +8,8 @@ using System.Windows.Media.Imaging;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using AutomationProperties = System.Windows.Automation.AutomationProperties;
+using ContextMenu = System.Windows.Controls.ContextMenu;
+using MenuItem = System.Windows.Controls.MenuItem;
 using Image = System.Windows.Controls.Image;
 using ListBox = System.Windows.Controls.ListBox;
 using Orientation = System.Windows.Controls.Orientation;
@@ -79,8 +81,11 @@ internal sealed class EquipmentPane : IDockablePaneProvider
     readonly TextBlock pageRange = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
     readonly Button place;
     readonly EquipmentLibraryIndexer indexer;
-    HashSet<BuiltInCategory> shownCategories = EquipmentLibrary.LoadCategories()?.Select(id => (BuiltInCategory)id).ToHashSet()
-        ?? Network.DeviceCategories.ToHashSet();
+    readonly EquipmentLibrary.CategorySettings initial = EquipmentLibrary.LoadCategories(
+        Network.DeviceCategories.Select(id => (int)id).ToArray());
+    HashSet<BuiltInCategory> shownCategories;
+    HashSet<BuiltInCategory> customCategories;
+    string profile;
     EquipmentLibraryWindow? settingsWindow;
     BuiltInCategory? selectedCategory;
     bool compactHeader;
@@ -101,13 +106,35 @@ internal sealed class EquipmentPane : IDockablePaneProvider
         BotPlusTheme.Apply(surface);
         surface.Themed(Border.BackgroundProperty, "BP.Bg");
         surface.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Parse(ViewResources));
+        profile = EquipmentProfiles.Groups.ContainsKey(initial.Profile) ? initial.Profile : EquipmentProfiles.Custom;
+        customCategories = initial.Custom.Select(id => (BuiltInCategory)id).ToHashSet();
+        shownCategories = EquipmentProfiles.Resolve(profile, customCategories);
         surface.Child = root;
         listPanel = list.ItemsPanel;
         search.TextChanged += (_, _) => Filter();
         list.SelectionChanged += (_, _) => Describe();
+        list.ContextMenu = new ContextMenu
+        {
+            Template = (ControlTemplate)surface.Resources["FamilyMenuTemplate"]
+        };
+        BotPlusTheme.Apply(list.ContextMenu);
+        list.ContextMenuOpening += (_, e) =>
+        {
+            if (e.CursorLeft >= 0)
+            {
+                if (ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) is not ListBoxItem row)
+                {
+                    e.Handled = true;
+                    return;
+                }
+                row.IsSelected = true;
+            }
+            if (list.SelectedItem is Item item) BuildFamilyMenu(list.ContextMenu, item, owner);
+            else e.Handled = true;
+        };
         list.MouseDoubleClick += (_, e) =>
         {
-            if (ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) is ListBoxItem)
+            if (e.ChangedButton == MouseButton.Left && ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) is ListBoxItem)
                 Place();
         };
         list.PreviewMouseLeftButtonDown += (_, e) =>
@@ -233,7 +260,7 @@ internal sealed class EquipmentPane : IDockablePaneProvider
                 .Where(group => group.Select(c => c.BuiltInCategory).Distinct().Count() == 1)
                 .ToDictionary(group => group.Key, group => (int)group.First().BuiltInCategory, StringComparer.OrdinalIgnoreCase)
                 ?? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            foreach (var category in Network.DeviceCategories.Concat(shownCategories).Distinct())
+            foreach (var category in EquipmentProfiles.Groups.Keys.SelectMany(name => EquipmentProfiles.Resolve(name, customCategories)).Concat(customCategories).Distinct())
             {
                 string label = LabelUtils.GetLabelFor(category);
                 labels.TryAdd(label, (int)category);
@@ -242,10 +269,12 @@ internal sealed class EquipmentPane : IDockablePaneProvider
             var defaults = doc is { IsReadOnly: false } ? EomStore.Settings(doc) : null;
             var window = new EquipmentLibraryWindow(owner, library, indexer,
                 folder => indexer.Start(folder, library, labels), folder => indexer.Open(library, folder),
-                AvailableCategories(), shownCategories, selected =>
+                AvailableCategories(), profile, customCategories, (name, custom) =>
                 {
-                    EquipmentLibrary.SaveCategories(selected.Select(id => (int)id).Order().ToArray());
-                    shownCategories = selected;
+                    EquipmentLibrary.SaveCategories(new(name, custom.Select(id => (int)id).Order().ToArray()));
+                    profile = name;
+                    customCategories = custom;
+                    shownCategories = EquipmentProfiles.Resolve(name, custom);
                     folderItems = null;
                     RefreshSources();
                     App.Queue?.Post(ui => { if (ui.ActiveUIDocument?.Document is { IsFamilyDocument: false } active) Refresh(active); });
@@ -331,7 +360,7 @@ internal sealed class EquipmentPane : IDockablePaneProvider
             .Select(entry => new Item(ElementId.InvalidElementId, (BuiltInCategory)entry.Category,
                 projectCategories.GetValueOrDefault((BuiltInCategory)entry.Category, entry.CategoryName), entry.Name, LibraryLabel)
             {
-                LibraryPath = Path.Combine(library.Folder, entry.File),
+                LibraryPath = library.FilePath(entry),
                 FileName = Path.GetFileNameWithoutExtension(entry.File),
                 LibraryEntry = entry
             }).ToList();
@@ -539,16 +568,75 @@ internal sealed class EquipmentPane : IDockablePaneProvider
         });
     }
 
+    void BuildFamilyMenu(ContextMenu menu, Item item, IntPtr owner)
+    {
+        menu.Items.Clear();
+        void Add(string text, Action action, bool enabled = true)
+        {
+            var entry = new MenuItem { Header = text, IsEnabled = enabled };
+            entry.Click += (_, _) =>
+            {
+                try { action(); }
+                catch (Exception error) { MessageBox.Show(error.Message, "База УГО"); }
+            };
+            menu.Items.Add(entry);
+        }
+
+        string key = document;
+        Add(item.LibraryPath == null ? "Разместить" : "Загрузить в проект", () => Activate(item, key));
+        Add("Загрузить из файла…", Load);
+        string[] paths = item.LibraryPath is { } file ? [file] : library.ProjectFamilyPaths((int)item.CategoryId, item.Family);
+        string? ChoosePath() => paths.Length == 1 ? paths[0] : ChooseFamilyFile(owner, paths);
+        Add("Открыть в папке", () =>
+        {
+            if (ChoosePath() is not { } path) return;
+            if (!File.Exists(path)) throw new FileNotFoundException("Файл недоступен. Проверьте индекс библиотеки.\n" + path);
+            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{Path.GetFullPath(path)}\"");
+        }, paths.Length > 0);
+        Add("Копировать имя семейства", () => Clipboard.SetText(item.Family));
+        if (paths.Length > 0) Add("Копировать путь", () =>
+        {
+            if (ChoosePath() is { } path) Clipboard.SetText(path);
+        });
+    }
+
+    static string? ChooseFamilyFile(IntPtr owner, string[] paths)
+    {
+        var dialog = new Window
+        {
+            Title = "Выберите файл семейства", Width = 720, Height = 320,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, ShowInTaskbar = false
+        };
+        new System.Windows.Interop.WindowInteropHelper(dialog).Owner = owner;
+        BotPlusTheme.Apply(dialog);
+        var choices = new ListBox { ItemsSource = paths, SelectedIndex = 0 };
+        void Accept()
+        {
+            if (choices.SelectedItem != null) dialog.DialogResult = true;
+        }
+        choices.MouseDoubleClick += (_, e) =>
+        {
+            if (e.ChangedButton == MouseButton.Left &&
+                ItemsControl.ContainerFromElement(choices, e.OriginalSource as DependencyObject) is ListBoxItem) Accept();
+        };
+        EomUi.Layout(dialog, choices, null, EomUi.Buttons(
+            EomUi.Button("Отмена", dialog.Close), EomUi.Button("Выбрать", Accept)));
+        return dialog.ShowDialog() == true ? choices.SelectedItem as string : null;
+    }
+
     void Place()
     {
-        if (list.SelectedItem is not Item i) return;
+        if (list.SelectedItem is Item item) Activate(item, document);
+    }
+
+    void Activate(Item i, string key)
+    {
         if (i.LibraryPath is { } file)
         {
-            string key = document;
             App.Queue?.Post(app => LoadIndexedFamily(app, key, file));
             return;
         }
-        var target = new DropData(document, i.Id);
+        var target = new DropData(key, i.Id);
         App.Queue?.Post(app => { if (app.ActiveUIDocument is { } ui) PlaceInProject(ui, target, false); });
     }
 
@@ -592,7 +680,7 @@ internal sealed class EquipmentPane : IDockablePaneProvider
 
     void Load()
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Семейства Revit (*.rfa)|*.rfa", Title = "Загрузить семейство ЭОМ", Multiselect = true };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "Семейства Revit (*.rfa)|*.rfa", Title = "Загрузить семейство Revit", Multiselect = true };
         if (dialog.ShowDialog() != true) return;
         var files = dialog.FileNames;
         App.Queue?.Post(app =>
@@ -684,6 +772,12 @@ internal sealed class EquipmentPane : IDockablePaneProvider
     const string ViewResources = """
         <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+          <ControlTemplate x:Key="FamilyMenuTemplate" TargetType="ContextMenu">
+            <Border Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}"
+                    BorderThickness="1" Padding="0,3" SnapsToDevicePixels="True">
+              <ItemsPresenter/>
+            </Border>
+          </ControlTemplate>
           <Style x:Key="SourceToggle" TargetType="ToggleButton">
             <Setter Property="Margin" Value="0,0,4,3"/>
             <Setter Property="Padding" Value="7,3"/>

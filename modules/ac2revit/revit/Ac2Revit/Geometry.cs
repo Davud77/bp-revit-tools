@@ -25,6 +25,12 @@ public sealed class Geometry
         if (result.Length < shortCurve) throw new InvalidDataException("Short curve");
         return result;
     }
+    public List<CurveLoop> SlabLoops(List<List<Edge>> loops, double elevation)
+    {
+        foreach(var loop in loops) SourcePlanarGeometry.CleanSlabLoop(loop,UnitUtils.ConvertFromInternalUnits(shortCurve,UnitTypeId.Meters));
+        return Loops(loops,elevation);
+    }
+
     public List<CurveLoop> Loops(List<List<Edge>> loops, double elevation)
     {
         var result = new List<CurveLoop>();

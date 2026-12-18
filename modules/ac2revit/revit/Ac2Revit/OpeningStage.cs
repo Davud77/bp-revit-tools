@@ -7,7 +7,7 @@ namespace Ac2Revit;
 /// <summary>Native wall voids plus separately verified IFC door/window filling geometry.</summary>
 public static class OpeningStage
 {
-    public static Report Run(Document doc,string plan,string template,string folder,int limit=0,Action<string,int,int>? progress=null,ISet<string>? kinds=null)
+    public static Report Run(Document doc,string plan,string template,string folder,int limit=0,Action<string,int,int>? progress=null,ISet<string>? kinds=null,AssemblyMode mode=AssemblyMode.Full)
     {
         using var json=JsonDocument.Parse(File.ReadAllText(plan));var root=json.RootElement;string project=root.S("projectId");
         var coordinate=root.GetProperty("coordinates").Read<CoordinateInfo>().Transform;
@@ -57,6 +57,16 @@ public static class OpeningStage
                 if(Storage.Read(retained)?.Hash!="opening-ifc:"+root.S("ifcSha256"))throw new InvalidDataException("Existing opening reference changed; update adapter required: "+key);
                 accepted.Add(record);report.Add(key,"Opening","unchanged","Existing owned cut retained",retained.UniqueId);continue;
             }
+            if(mode==AssemblyMode.Enrich)
+            {
+                report.Add(key,"Opening","blocked","Вырез каркаса отсутствует. Повторная резка при донасыщении отключена.");
+                if(!record.B("emptyOpening") && record.S("kind") is ("Door" or "Window") && record.TryGetProperty("vertices",out _))
+                {
+                    accepted.Add(record);
+                    report.Add(key,record.S("kind"),"incomplete","Заполнение IFC передано на сборку независимо от выреза. Проверьте пересечение со стеной.");
+                }
+                continue;
+            }
             guard.Enter(key);
             // Every Revit solid created for this opening is released at the end of the opening, on Revit's thread.
             // Left to the .NET finalizer, thousands of them were released off-thread ("АР ветхое": Revit 2026.4
@@ -84,12 +94,42 @@ public static class OpeningStage
                 owned.UnionWith(source);
                 var world=source.Select(s=>SolidUtils.CreateTransformed(s,toWorld)).ToList();owned.UnionWith(world);
                 var before=NativeGeometry.Solids(hostElement);owned.UnionWith(before);if(before.Count==0)throw new InvalidDataException("Opening host has no solid geometry");
-                var expected=new List<Solid>();
-                foreach(var solid in before)
+                List<Solid> Expected(bool inLocalAxes)
                 {
-                    var remainder=solid;
-                    foreach(var cut in world){var next=BooleanOperationsUtils.ExecuteBooleanOperation(remainder,cut,BooleanOperationsType.Difference);owned.Add(next);remainder=next;}
-                    if(remainder.Volume>1e-12)expected.Add(remainder);
+                    var result=new List<Solid>();
+                    foreach(var solid in before)
+                    {
+                        var remainder=inLocalAxes?SolidUtils.CreateTransformed(solid,local):solid;
+                        owned.Add(remainder);
+                        foreach(var cut in (inLocalAxes?source:world))
+                        {
+                            if(remainder.Faces.Size==0)break;
+                            remainder=BooleanOperationsUtils.ExecuteBooleanOperation(remainder,cut,BooleanOperationsType.Difference);
+                            owned.Add(remainder);
+                        }
+                        if(remainder.Volume<=1e-12)continue;
+                        if(inLocalAxes){remainder=SolidUtils.CreateTransformed(remainder,toWorld);owned.Add(remainder);}
+                        result.Add(remainder);
+                    }
+                    return result;
+                }
+                List<Solid> expected;
+                try{expected=Expected(false);}
+                catch(Autodesk.Revit.Exceptions.InvalidOperationException)
+                {
+                    // Avoid precision loss at survey offsets. The host and the void
+                    // undergo the same rigid transform. Keep the final world-space proof.
+                    try{expected=Expected(true);}
+                    catch(Autodesk.Revit.Exceptions.InvalidOperationException)
+                    {
+                        // Rebuild planar caps without internal triangulation.
+                        // Never accept a different void just because it is cuttable.
+                        var prisms=NativeGeometry.PrismSolids(vg,local);
+                        owned.UnionWith(prisms);
+                        NativeGeometry.VerifySolids(prisms,source);
+                        source=prisms;
+                        expected=Expected(true);
+                    }
                 }
                 double reduction=UnitUtils.ConvertFromInternalUnits(before.Sum(s=>s.Volume)-expected.Sum(s=>s.Volume),UnitTypeId.CubicMeters);
                 if(reduction<=1e-7)throw new InvalidDataException("IFC void does not intersect the actual native host; no guessed repositioning");
@@ -149,6 +189,7 @@ public static class OpeningStage
         }
         report.Add("opening-cuts-timing","Opening","notice",$"{records.Count} openings cut in {cutClock.Elapsed.TotalSeconds:0.0} s");
         report.Save(Path.Combine(folder,"cut-report.json"));
+        if(mode==AssemblyMode.Frame)return report;
         foreach(string kind in new[]{"Door","Window"})
         {
             var selected=accepted.Where(r=>r.S("kind")==kind && !r.B("emptyOpening") && !index.ContainsKey(r.S("sourceGuid"))).ToList();

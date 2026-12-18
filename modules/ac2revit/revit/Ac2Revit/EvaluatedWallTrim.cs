@@ -19,6 +19,7 @@ public static class EvaluatedWallTrim
         var sourceToWorld=Transform.CreateTranslation(NativeGeometry.At(coordinates.Translation)).Multiply(Transform.CreateRotation(XYZ.BasisZ,coordinates.RotationRadians));
         Directory.CreateDirectory(folder);
         var records=root.GetProperty("elements").EnumerateArray().Where(r=>index.GetValueOrDefault(r.S("sourceGuid")) is Wall).ToList();if(limit>0)records=records.Take(limit).ToList();
+        var roomAreas=WallJunctionRepair.RoomAreas(doc);
         foreach(var record in records)
         {
             string key=record.S("sourceGuid"),cutKey="wall-net-trim:"+key;
@@ -54,24 +55,28 @@ public static class EvaluatedWallTrim
                 stage="void family";
                 CutBeamReplacer.BuildVoid(doc.Application,template,file,cuts,report,key);
                 group.Start();
+                FamilyInstance cutter;
                 using(var transaction=new Transaction(doc,"Native wall trim"))
                 {
                     transaction.Start();NativeGeometry.Configure(transaction,report,key,"WallTrim");
                     if(!doc.LoadFamily(file,out var family) || family==null)throw new InvalidDataException("Cannot load trim family");
                     SourceNames.RenameFamily(doc,family,"Подрезка стены — "+record.S("mark"));
                     var symbol=(FamilySymbol)doc.GetElement(family.GetFamilySymbolIds().First());symbol.Activate();doc.Regenerate();
-                    var cutter=doc.Create.NewFamilyInstance(center,symbol,StructuralType.NonStructural);doc.Regenerate();
+                    cutter=doc.Create.NewFamilyInstance(center,symbol,StructuralType.NonStructural);doc.Regenerate();
                     if(!InstanceVoidCutUtils.CanBeCutWithVoid(wall))throw new InvalidDataException("Wall cannot be cut by a native void");
                     InstanceVoidCutUtils.AddInstanceVoidCut(doc,wall,cutter);doc.Regenerate();
                     stage="local Boolean proof before commit";
                     Verify();
                     Storage.Tag(cutter,project,cutKey,Json.Hash(record),record.GetRawText());
                     if(transaction.Commit()!=TransactionStatus.Committed)throw new InvalidDataException("Trim transaction rolled back");
-                    index[cutKey]=cutter;
                 }
                 // Re-check after Revit's transaction-end cleanup before accepting the group.
                 stage="local Boolean proof after commit";
-                Verify();group.Assimilate();
+                Verify();
+                if(!WallJunctionRepair.RoomsProtected(doc,roomAreas))
+                    throw new InvalidDataException("An existing room no longer meets the area protection limit");
+                group.Assimilate();
+                index[cutKey]=cutter;
                 report.Add(key,"WallTrim","corrected","Native wall retained; verified against evaluated source by Boolean differences or complete planar coverage and solid volume",wall.UniqueId);
             }
             catch(Exception error)

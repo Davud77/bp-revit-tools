@@ -1,6 +1,7 @@
 using Autodesk.Revit.Attributes;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
+using Autodesk.Revit.UI.Selection;
 
 namespace BotPlus.Eom;
 
@@ -163,8 +164,46 @@ public sealed class IsoluxCommand : EomCommand
         }
 
         var selected = ui.Selection.GetElementIds().Select(ui.Document.GetElement).OfType<Autodesk.Revit.DB.Architecture.Room>().FirstOrDefault();
-        IsoluxWindow.Show(rooms, selected == null ? null : rooms.FirstOrDefault(r => ReferenceEquals(r.Room.Document, ui.Document) && r.Room.Id == selected.Id),
-            EomStore.RoomLights(ui.Document), Assignments, Calculate, Export);
+        Func<RoomRef?>? pickRoom = ui.ActiveView is ViewPlan { ViewType: ViewType.FloorPlan or ViewType.EngineeringPlan or ViewType.CeilingPlan }
+            ? () => PickRoom(ui, rooms) : null;
+        IsoluxWindow.Show(rooms, selected == null ? null : rooms.FirstOrDefault(r => r.LinkId == null && r.Room.Id == selected.Id),
+            EomStore.RoomLights(ui.Document), Assignments, Calculate, Export, pickRoom);
         return Result.Succeeded;
+    }
+
+    static RoomRef? PickRoom(UIDocument ui, List<RoomRef> rooms)
+    {
+        bool hasLocal = rooms.Any(room => room.LinkId == null);
+        bool hasLinked = rooms.Any(room => room.LinkId != null);
+        bool linked = !hasLocal;
+        if (hasLocal && hasLinked)
+        {
+            var choice = new TaskDialog("Выбор помещения") { MainInstruction = "Где находится помещение?", CommonButtons = TaskDialogCommonButtons.Cancel };
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "В текущем проекте");
+            choice.AddCommandLink(TaskDialogCommandLinkId.CommandLink2, "В связи RVT");
+            var answer = choice.Show();
+            if (answer is not (TaskDialogResult.CommandLink1 or TaskDialogResult.CommandLink2)) return null;
+            linked = answer == TaskDialogResult.CommandLink2;
+        }
+
+        try
+        {
+            var reference = ui.Selection.PickObject(linked ? ObjectType.LinkedElement : ObjectType.Element,
+                new RoomFilter(rooms, linked), "Укажите помещение на плане. Esc — отмена.");
+            return linked
+                ? rooms.FirstOrDefault(room => room.LinkId == reference.ElementId && room.Room.Id == reference.LinkedElementId)
+                : rooms.FirstOrDefault(room => room.LinkId == null && room.Room.Id == reference.ElementId);
+        }
+        catch (Autodesk.Revit.Exceptions.OperationCanceledException) { return null; }
+    }
+
+    sealed class RoomFilter(List<RoomRef> rooms, bool linked) : ISelectionFilter
+    {
+        readonly HashSet<ElementId> localIds = rooms.Where(room => room.LinkId == null).Select(room => room.Room.Id).ToHashSet();
+        readonly ILookup<ElementId, ElementId> linkedIds = rooms.Where(room => room.LinkId != null)
+            .ToLookup(room => room.LinkId!, room => room.Room.Id);
+
+        public bool AllowElement(Element element) => linked ? linkedIds.Contains(element.Id) : localIds.Contains(element.Id);
+        public bool AllowReference(Reference reference, XYZ point) => linked && linkedIds[reference.ElementId].Contains(reference.LinkedElementId);
     }
 }

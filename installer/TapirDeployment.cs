@@ -59,7 +59,7 @@ static partial class Deployment
         catch (UnauthorizedAccessException) when (allowElevation)
         {
             Log($"Для установки Tapir в Archicad {version} Windows запросит права администратора.");
-            var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
+            var start = new ProcessStartInfo(SetupPath) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden };
             start.ArgumentList.Add("--silent"); start.ArgumentList.Add("--tapir-worker=" + version); start.ArgumentList.Add("--archicad=" + (directory ?? FindArchicad(version)));
             using var helper = Process.Start(start) ?? throw new InvalidOperationException("Не запущена установка Tapir.");
             helper.WaitForExit();

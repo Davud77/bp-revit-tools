@@ -158,8 +158,9 @@ static partial class Deployment
             entry.ExtractToFile(target);
         }
         foreach (var file in new[] { "BotPlus.RT.dll", "modules/codex-mcp/plugin/BP.Revit.AI.dll",
-            "modules/ac2revit/dist/Revit2026/Ac2Revit.dll", "modules/ov/HeatLossViewer.dll", "modules/openings/BotPlus.Openings.dll", "modules/eom/BotPlus.Eom.dll",
-            "node/node.exe", "server/src/index.js", "modules/ac2revit/runtime/python/python.exe" })
+            "modules/ac2revit/dist/Revit2026/Ac2Revit.dll", "modules/ac2revit/dist/Revit2026/BotPlus.Ac2Revit.Core.dll",
+            "modules/ac2revit/dist/Revit2026/BotPlus.Launcher.exe", "modules/ac2revit/dist/Revit2026/BotPlus.Launcher.dll", "modules/ov/HeatLossViewer.dll", "modules/openings/BotPlus.Openings.dll", "modules/eom/BotPlus.Eom.dll",
+            "modules/hotkeys/BotPlus.Hotkeys.dll", "node/node.exe", "server/src/index.js", "modules/ac2revit/runtime/python/python.exe" })
             if (!File.Exists(Path.Combine(destination, file))) throw new FileNotFoundException(file);
         ReadProjectTemplates(destination);
     }

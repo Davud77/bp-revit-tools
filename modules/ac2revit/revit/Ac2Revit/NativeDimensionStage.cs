@@ -95,13 +95,14 @@ public static class NativeDimensionStage
                 if(target.CanCategoryBeHidden(generic)&&!target.GetCategoryHidden(generic))target.HideCategoriesTemporary([generic]);
                 preparation.Commit();
             }
-            var previous=ui.ActiveUIDocument.ActiveView;
+            var active=ui.ActiveUIDocument??throw new InvalidOperationException("Нет активного документа Revit для показа плана размеров.");
+            var previous=active.ActiveView;
             if(previous?.Id!=target.Id)
             {
-                ui.ActiveUIDocument.ActiveView=target;
+                active.ActiveView=target;
                 if(previous is ViewPlan {IsValidObject:true} plan&&plan.Name.StartsWith("AC Plan ",StringComparison.Ordinal))
                 {
-                    ui.ActiveUIDocument.GetOpenUIViews().FirstOrDefault(v=>v.ViewId==plan.Id)?.Close();
+                    active.GetOpenUIViews().FirstOrDefault(v=>v.ViewId==plan.Id)?.Close();
                     ResetTemporary(doc,plan);
                 }
                 // Revit draws the plan after the next commits; that one-off cost is not growth from dimensions,
@@ -151,7 +152,7 @@ public static class NativeDimensionStage
                 d=new XYZ(source.Direction.X*Math.Cos(yaw)-source.Direction.Y*Math.Sin(yaw),source.Direction.X*Math.Sin(yaw)+source.Direction.Y*Math.Cos(yaw),0).Normalize();
                 var axis=d;witnesses=source.Witnesses.Select(w=>(Source:w,Point:geometry.Xyz(w.Coordinate))).OrderBy(w=>w.Point.DotProduct(axis)).ToList();
                 var stable=new HashSet<string>();
-                foreach(var witness in witnesses)
+                foreach(var witness in witnesses.Where(_=>!source.FixedWitnesses))
                 {
                     var owner=Owner(doc,manifest,index,geometry,witness.Source.SourceGuid);
                     var reference=Resolve(doc,owner,witness.Point,d);if(!stable.Add(reference.ConvertToStableRepresentation(doc)))throw new InvalidOperationException("Повтор нативной опоры в цепи.");refs.Append(reference);
@@ -168,6 +169,8 @@ public static class NativeDimensionStage
                 var position=geometry.Xyz(source.LinePosition);position=new XYZ(position.X,position.Y,level.Elevation);
                 double min=witnesses.Min(w=>(w.Point-position).DotProduct(d)),max=witnesses.Max(w=>(w.Point-position).DotProduct(d));
                 var line=Line.CreateBound(position+d*(min-Geometry.Feet(0.2)),position+d*(max+Geometry.Feet(0.2)));
+                if(source.FixedWitnesses)
+                    refs=FixedReferences(doc,view,manifest.Source.ProjectId,row.SourceGuid,witnesses.Select(w=>w.Point),d);
                 var dim=doc.Create.NewDimension(view,line,refs);doc.Regenerate();
                 var expected=witnesses.Zip(witnesses.Skip(1),(a,b)=>(b.Point-a.Point).DotProduct(d)).ToArray();var measured=Values(dim);
                 if(expected.Length!=measured.Length||expected.Zip(measured,(a,b)=>Math.Abs(a-b)).Any(v=>!double.IsFinite(v)||v>Geometry.Feet(ReferenceToleranceMeters*2)))throw new InvalidOperationException($"Значения Revit не совпали с исходной размерной цепью: expected={string.Join(",",expected)}; actual={string.Join(",",measured)}.");
@@ -180,12 +183,41 @@ public static class NativeDimensionStage
                     if(state.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Не сохранены исходные опоры размера.");
                 }
                 group.Assimilate();
-                index[row.SourceGuid]=dim;created++;report.Add(row.SourceGuid,"Dimension","created","Нативные опоры проверены; отклонение цепи не более 1 мм.",dim.UniqueId);
+                string message=source.FixedWitnesses
+                    ?"Нативный размер по фиксированным точкам Archicad; опоры закреплены на плане, отклонение цепи не более 1 мм."
+                    :"Нативные опоры проверены; отклонение цепи не более 1 мм.";
+                index[row.SourceGuid]=dim;created++;report.Add(row.SourceGuid,"Dimension","created",message,dim.UniqueId);
             }
             catch(Exception error){if(transaction.GetStatus()==TransactionStatus.Started)transaction.RollBack();if(group.GetStatus()==TransactionStatus.Started)group.RollBack();report.Add(row.SourceGuid,"Dimension","unsupported",error.Message);}
         }
         if(ui?.ActiveUIDocument?.ActiveView is ViewPlan last)ResetTemporary(doc,last);
         progress?.Invoke("nativeDimensions",rows.Count,rows.Count);return report;
+    }
+    static ReferenceArray FixedReferences(Document doc,ViewPlan view,string project,string sourceKey,IEnumerable<XYZ> points,XYZ direction)
+    {
+        var style=Category.GetCategory(doc,BuiltInCategory.OST_InvisibleLines)?.GetGraphicsStyle(GraphicsStyleType.Projection)
+            ??throw new InvalidOperationException("Стиль невидимых линий для фиксированных размерных опор недоступен.");
+        var transverse=XYZ.BasisZ.CrossProduct(direction).Multiply(Geometry.Feet(0.2));
+        var curves=new List<DetailCurve>();
+        foreach(var point in points)
+        {
+            var start=new XYZ(point.X,point.Y,view.GenLevel.Elevation);
+            var curve=doc.Create.NewDetailCurve(view,Line.CreateBound(start,start+transverse));
+            curve.LineStyle=style;
+            curve.Pinned=true;
+            Storage.Tag(curve,project,$"fixed-dimension-witness:{sourceKey}:{curves.Count}","",JsonSerializer.Serialize(PointOf(start)));
+            curves.Add(curve);
+        }
+        doc.Regenerate();
+        var refs=new ReferenceArray();
+        foreach(var curve in curves)
+        {
+            var reference=curve.GeometryCurve.Reference??curve.get_Geometry(new Options{ComputeReferences=true,View=view})
+                ?.OfType<Curve>().FirstOrDefault(c=>c.Reference!=null)?.Reference
+                ??throw new InvalidOperationException("Revit не выдал ссылку на фиксированную опору размера.");
+            refs.Append(reference);
+        }
+        return refs;
     }
     static void ResetTemporary(Document doc,View view)
     {

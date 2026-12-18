@@ -40,7 +40,20 @@ internal static class HoleSettings
             var rules=Current.Rules??new CrossingOptions();
             try{rules.Validate();return rules with{IncludeLinks=true};}catch{return new CrossingOptions();}
         }
-        set{value.Validate();Current.Rules=value;Save();}
+        set
+        {
+            value.Validate();
+            var updated=new Data{Rules=value,Colouring=Current.Colouring};
+            Directory.CreateDirectory(Path.GetDirectoryName(File)!);
+            var temp=File+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try
+            {
+                System.IO.File.WriteAllText(temp,JsonSerializer.Serialize(updated));
+                System.IO.File.Move(temp,File,true);
+                cached=updated;
+            }
+            finally{if(System.IO.File.Exists(temp))System.IO.File.Delete(temp);}
+        }
     }
     /// <summary>Устойчивый цвет раздела: известные разделы фиксированы, остальные — по хешу названия.</summary>
     internal static (byte R,byte G,byte B) DisciplineColour(string discipline)

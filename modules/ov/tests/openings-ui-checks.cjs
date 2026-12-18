@@ -5,6 +5,8 @@ const {chromium}=require('playwright'),{PNG}=require('pngjs'),assert=require('no
   const page=await browser.newPage({viewport:{width:1600,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(pathToFileURL(path.resolve(process.argv[2])).href);await page.waitForFunction(()=>document.getElementById('load-state').hidden);
   const data=await page.locator('#building-data').textContent(),building=JSON.parse(data);assert.equal(building.openings.length,5);assert.equal(building.openings.filter(o=>o.isEmpty).length,2);assert.equal(building.openings.filter(o=>!o.roomKeys.length).length,1);
+  assert.equal(await page.locator('#show-openings').isChecked(),false);
+  await page.locator('#show-openings').check();
   const canvas=page.locator('#canvas-container canvas');
   for(const theme of ['light','dark']) {
     if(theme==='dark')await page.locator('#btn-theme').click();

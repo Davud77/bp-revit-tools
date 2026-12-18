@@ -19,6 +19,8 @@ public sealed class SettingsCommand : IExternalCommand
         try
         {
             BotPlusSettings.Save(window.ThemeMode, window.HiddenPanels);
+            window.ViewTabs.Save();
+            ViewTabService.Configure(window.ViewTabs);
             RibbonNavigation.Current?.RefreshVisibility();
         }
         catch (Exception error) { message = "Не удалось сохранить настройки: " + error.Message; return Result.Failed; }

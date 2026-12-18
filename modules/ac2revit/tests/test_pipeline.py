@@ -78,6 +78,12 @@ class PipelineTests(unittest.TestCase):
                     with self.assertRaises(ValueError):normalize(s,PROJECT)
                 else:self.assertEqual(normalize(s,PROJECT)['elements'][0]['status'],'unsupported')
 
+    def test_profile_skin_material_ids_for_hatches(self):
+        s=snapshot()
+        s['attributes']['Profile']={'details':[{'attributeId':{'guid':WALL},'skins':[
+            {'buildingMaterialId':{'attributeId':{'guid':'b'}}},{'buildingMaterialId':{'guid':'a'}},{}]}]}
+        self.assertEqual(normalize(s,PROJECT)['profileMaterials'][WALL.upper()],['','A','B'])
+
     def test_hatch_and_pen_definitions_survive_normalization(self):
         s=snapshot();fill={'attributeId':{'guid':WALL},'subType':'Symbol','symbolArcs':[{'angle':math.pi}],'scaleWithPlan':True}
         table={'isActiveForModel':True,'pens':[{'index':168,'color':{'red':1,'green':0.5,'blue':0}}]}

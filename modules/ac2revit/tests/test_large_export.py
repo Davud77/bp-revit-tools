@@ -69,6 +69,41 @@ class LargeJsonTests(unittest.TestCase):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_fast_layers_preserve_ifc_exclusions_without_hidden_geometry(self):
+        from ac2r.layer_scope import partition_layers
+        from export_options import layer_manifest
+        scope = dict(name='Б2*', guid=PROJECT, visibleLayerIndices=[7])
+        source = snapshot()
+        wall = dict(source['elements'][0], layerIndex=7)
+        ids = [dict(elementId=dict(guid=k)) for k in (WALL, 'HIDDEN')]
+        detailed = []
+        class Api:
+            def call(self, name, params=None, **kwargs):
+                if name == 'GetStories': return source['stories']
+                if name == 'GetAllElements': return {'elements': ids}
+                if name == 'GetElementsByType': return {'elements': ids if params['elementType']=='Wall' else []}
+                if name == 'GetDetailsOfElements':
+                    if params['fields']==['layerIndex']:
+                        return {'detailsOfElements':[dict(layerIndex=7),dict(layerIndex=9)]}
+                    detailed.extend(params['elements'])
+                    return {'detailsOfElements':[wall]}
+                if name == 'GetIFCIdsOfElements':
+                    return {'elementIFCIds':[dict(ifcId=i['elementId']['guid']) for i in params['elements']]}
+                return {}
+        with tempfile.TemporaryDirectory() as temp:
+            args = argparse.Namespace(output=temp, port=19723, timeout=10, resume=False, include_2d=False,
+                limit=None, batch=100, metadata_batch=100, property_scope='custom', properties=False,
+                gdl=False, ifc=False, project_id=PROJECT, layer_scope=scope)
+            with patch('ac2r.export.TapirClient', return_value=Api()), patch('builtins.print'):
+                export(args)
+            manifest=json.loads((Path(temp)/'manifest.json').read_text(encoding='utf8'))
+            self.assertEqual(detailed, ids[:1])
+            self.assertEqual([x['sourceGuid'] for x in manifest['elements']], [WALL])
+            self.assertNotIn('layerExcludedIdentities', layer_manifest(manifest))
+            self.assertEqual(layer_manifest(manifest,True)['layerExcludedIdentities'][0]['raw']['ifcIdentifiers']['ifcId'], 'HIDDEN')
+        with patch.object(Api, 'call', return_value=dict(detailsOfElements=[{}])):
+            with self.assertRaises(ValueError): partition_layers(Api(), ids[:1], scope)
+
     def test_zone_relations_keep_boundary_intervals_and_errors_without_wall_filter(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp); source = snapshot(); calls = []

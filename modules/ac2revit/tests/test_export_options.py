@@ -7,11 +7,59 @@ from pathlib import Path
 from unittest.mock import patch
 sys.path[:0]=[str(Path(__file__).resolve().parents[1]/'tools'),str(Path(__file__).resolve().parents[1]/'exporter')]
 import revit_session as worker
-from export_options import json_deliverable,ifc_deliverable,KINDS,restrict_pipeline,selected_kinds
+from export_options import json_deliverable,ifc_deliverable,KINDS,restrict_pipeline,selected_kinds,layer_manifest
 from ac2r.client import ApiError
+from ac2r.layer_scope import read_scope
 
 
 class ExportOptionTests(unittest.TestCase):
+    def test_saved_layer_visibility_uses_guid_and_excludes_unknown_layers(self):
+        class Api:
+            def call(self, command, params):
+                if command == 'GetAttributesByType':
+                    return {'attributes': [{'attributeId': {'guid': key}, 'index': index}
+                                            for key, index in [('visible', 7), ('hidden', 9), ('unknown', 20)]]}
+                self.request = params
+                return {'layerCombinations': [{'layerCombination': {'attributeId': {'guid': 'COMBO'}, 'name': 'Б1',
+                    'layers': [{'attributeId': {'guid': 'hidden'}, 'isHidden': True},
+                               {'attributeId': {'guid': 'visible'}, 'isHidden': False, 'isLocked': True}]}}]}
+        api = Api()
+        scope = read_scope(api, 'COMBO')
+        self.assertEqual(api.request, {'attributes': [{'attributeId': {'guid': 'COMBO'}}]})
+        manifest = dict(source={'layerCombination': scope}, elements=[
+            dict(sourceGuid='A', kind='Wall', raw={'layerIndex': 7}),
+            dict(sourceGuid='B', kind='Wall', raw={'layerIndex': 9}),
+            dict(sourceGuid='C', kind='Dimension', raw={'layerIndex': 20})],
+            dimensionAnchors=[{'sourceGuid': 'G', 'layerIndex': 9}, {'sourceGuid': 'B1', 'layerIndex': 7}])
+        result = layer_manifest(manifest, keep_excluded_identities=True)
+        self.assertEqual([e['sourceGuid'] for e in result['elements']], ['A'])
+        self.assertEqual([e['sourceGuid'] for e in result['dimensionAnchors']], ['B1'])
+        self.assertEqual([e['sourceGuid'] for e in result['layerExcludedIdentities']], ['B', 'C'])
+        self.assertEqual(len(manifest['elements']), 3)
+
+    def test_ifc_layer_scope_is_applied_with_all_categories(self):
+        import ifcopenshell
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            model = ifcopenshell.file(schema='IFC4')
+            visible = model.create_entity('IfcWall', GlobalId=ifcopenshell.guid.new(), Tag='VISIBLE')
+            hidden = model.create_entity('IfcWall', GlobalId=ifcopenshell.guid.new(), Tag='HIDDEN')
+            model.create_entity('IfcRelAggregates', GlobalId=ifcopenshell.guid.new(), RelatingObject=visible, RelatedObjects=[hidden])
+            a = model.create_entity('IfcCartesianPoint', Coordinates=(0., 0.))
+            b = model.create_entity('IfcCartesianPoint', Coordinates=(2., 2.))
+            line = model.create_entity('IfcPolyline', Points=[a, b])
+            u = model.create_entity('IfcGridAxis', AxisTag='1', AxisCurve=line, SameSense=True)
+            v = model.create_entity('IfcGridAxis', AxisTag='A', AxisCurve=line, SameSense=True)
+            model.create_entity('IfcGrid', GlobalId=ifcopenshell.guid.new(), UAxes=[u], VAxes=[v])
+            manifest = dict(source={'layerCombination': {'guid': 'COMBO', 'name': 'Б1', 'visibleLayerIndices': [7]}}, elements=[
+                dict(sourceGuid='VISIBLE', kind='Wall', raw={'layerIndex': 7}), dict(sourceGuid='HIDDEN', kind='Wall', raw={'layerIndex': 9})])
+            model.write(str(root/'source.ifc'))
+            report = ifc_deliverable(manifest, KINDS, root/'source.ifc', root/'selected.ifc')
+            result = ifcopenshell.open(str(root/'selected.ifc'))
+            self.assertEqual([wall.Tag for wall in result.by_type('IfcWall')], ['VISIBLE'])
+            self.assertFalse(result.by_type('IfcGrid'))
+            self.assertEqual(report['unverifiedGridGroupsOmitted'], 1)
+
     def test_json_connection_survives_unavailable_ifc_translators(self):
         def call(command,*args,**kwargs):
             if command in ('GetIFCExportTranslators','GetCurrentWindowType'):

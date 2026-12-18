@@ -21,6 +21,7 @@ public sealed class Manifest
     public CoordinateInfo Coordinates { get; set; } = new();
     public List<LevelRecord> Levels { get; set; } = [];
     public List<JsonElement> Materials { get; set; } = [];
+    public Dictionary<string,string[]> ProfileMaterials {get;set;} = new();
     public List<JsonElement> Fills { get; set; } = [];
     public List<JsonElement> Surfaces { get; set; } = [];
     public List<TypeRecord> Types { get; set; } = [];

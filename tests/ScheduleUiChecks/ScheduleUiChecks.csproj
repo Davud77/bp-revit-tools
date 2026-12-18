@@ -2,6 +2,7 @@
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/BotPlus.RT/ScheduleNumberingWindow.cs" Link="ScheduleNumberingWindow.cs" />
+    <Compile Include="../../src/BotPlus.RT/ScheduleNumberingPreferences.cs" Link="ScheduleNumberingPreferences.cs" />
     <Compile Include="../../src/Shared/BotPlusUi.cs" Link="BotPlusUi.cs" />
   </ItemGroup>
 </Project>

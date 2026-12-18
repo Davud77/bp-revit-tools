@@ -53,9 +53,12 @@ globalThis.RadiatorSelection = (() => {
   return [[Math.min(...values),Math.max(...values)]];
  }
  function effective(room,settings){return {...defaults,...settings,...(settings.roomOverrides?.[room.key]||{})};}
+ function eligibleWall(w,surfaceOverrides){
+  return w.kind==='wall' && w.hostKey &&
+   (surfaceOverrides[w.key]?.exposure || w.exposure)==='outside' && w.normal?.length===3 && Math.abs(w.normal[2])<.2;
+ }
  function slots(room,openings,settings,surfaceOverrides={}){
-  const s=effective(room,settings),surfaces=(room.surfaces||[]).filter(w=>w.kind==='wall' && w.hostKey &&
-   (surfaceOverrides[w.key]?.exposure || w.exposure)==='outside' && w.normal?.length===3 && Math.abs(w.normal[2])<.2);
+  const s=effective(room,settings),surfaces=(room.surfaces||[]).filter(w=>eligibleWall(w,surfaceOverrides));
   const windows=openings.filter(o=>o.kind==='window'&&o.roomKeys.includes(room.key)&&surfaces.some(w=>w.hostKey===o.hostKey || o.surfaceKeys?.[room.key]===w.key));
   const result=[];
   for(const window of windows){
@@ -77,7 +80,7 @@ globalThis.RadiatorSelection = (() => {
   }
   return result;
  }
- function fit(room,slot,product,settings,doors=[]){
+ function fit(room,slot,product,settings,doors=[],intervalsFor=surfaceIntervals){
   const s=effective(room,settings),length=product.lengthMm/1000,height=product.heightMm/1000,depth=(product.depthMm||100)/1000;
   const special=s.buildingType!=='residential'&&s.buildingType!=='public';
   const gap=Math.max(s.floorGapMm,special?100:60)/1000,back=Math.max(s.wallGapMm,special?60:25)/1000,top=Math.max(s.topGapMm,50)/1000;
@@ -93,12 +96,12 @@ globalThis.RadiatorSelection = (() => {
   const base=floorReference+gap;
   if(!trench && base+height>room.baseElevation+room.height+.001)return null;
   if(s.mount==='wall'&&slot.windowKey && base+height+top>room.baseElevation+slot.sill+.001)return null;
-  let allowed=(s.mount==='wall' || (s.mount==='vertical'))?surfaceIntervals(slot.surface,slot.tangent,base,height):surfaceIntervals(slot.surface,slot.tangent,floorReference+.15,.05);
   // A freestanding / trench device may stand in front of glazing; no solid wall support is required.
-  if(s.mount==='floor'||trench){
-   if(slot.windowKey){const c=dot(slot.center,slot.tangent);allowed=[[c-slot.width/2,c+slot.width/2]];}
-  }
-  const preferred=dot(slot.center,slot.tangent);let best=null;
+  const preferred=dot(slot.center,slot.tangent);
+  const allowed=slot.windowKey && (s.mount==='floor'||trench) ? [[preferred-slot.width/2,preferred+slot.width/2]] :
+   s.mount==='wall' || s.mount==='vertical' ? intervalsFor(slot.surface,slot.tangent,base,height) :
+    intervalsFor(slot.surface,slot.tangent,floorReference+.15,.05);
+  let best=null;
   for(const interval of allowed){
    const lo=interval[0]+length/2+s.sideGapMm/1000,hi=interval[1]-length/2-s.sideGapMm/1000;if(lo>hi+.00001)continue;
    const u=Math.max(lo,Math.min(hi,preferred));const center=slot.center.map((v,i)=>v+slot.tangent[i]*(u-preferred)-slot.normal[i]*(back+depth/2));
@@ -144,18 +147,28 @@ globalThis.RadiatorSelection = (() => {
   let remaining=result.required;
   const windowWeight=windows.reduce((sum,w)=>sum+w.width,0);
   const doors=openings.filter(o=>o.kind==='door'&&o.roomKeys.includes(room.key));
+  const families=new Map();
+  for(const p of products){
+   const family=[p.series,p.deviceType,p.panelType,p.heightMm,p.depthMm,p.n,p.referenceDelta,p.referenceSupply,p.referenceReturn,p.referenceRoom,
+    (p.qNominal/p.lengthMm).toFixed(6),p.source,p.fanMode].join('|');
+   if(!families.has(family))families.set(family,[]);
+   families.get(family).push(p);
+  }
+  for(const family of families.values())family.sort((a,b)=>a.lengthMm-b.lengthMm);
   for(const slot of selectedSlots){
    if(!windows.length && remaining<=.1)break;
    const need=windows.length?result.required*slot.width/windowWeight:remaining;
    const candidates=[];
-   const families=new Map();
-   for(const p of products){
-    const family=[p.series,p.deviceType,p.panelType,p.heightMm,p.depthMm,p.n,p.referenceDelta,p.referenceSupply,p.referenceReturn,p.referenceRoom,
-     (p.qNominal/p.lengthMm).toFixed(6),p.source,p.fanMode].join('|');
-    if(!families.has(family))families.set(family,[]);families.get(family).push(p);
+   // Candidate lengths at the same mounting height use the same wall section.
+   const sections=new Map();
+   const placements=new Map();
+   function slotIntervals(surface,tangent,base,height){
+    const key=base+'|'+height;
+    if(!sections.has(key))sections.set(key,surfaceIntervals(surface,tangent,base,height));
+    return sections.get(key);
    }
-   for(const family of families.values()){
-    const arrangements=new Map(),ordered=family.sort((a,b)=>a.lengthMm-b.lengthMm),separation=.05;
+   for(const ordered of families.values()){
+    const arrangements=new Map(),separation=.05;
     let states=new Map([[0,[]]]);
     for(let count=1;count<=Math.max(1,Math.min(6,Math.trunc(s.maxDevicesPerOpening || 3)));count++){
      const next=new Map();
@@ -170,7 +183,9 @@ globalThis.RadiatorSelection = (() => {
     }
     for(const members of arrangements.values()){
      const p=members[0],count=members.length,groupLength=members.reduce((sum,p)=>sum+p.lengthMm,0)+(count-1)*separation*1000;
-     const placement=fit(room,slot,{...p,lengthMm:groupLength},s,doors);if(!placement)continue;
+     const dimensions=groupLength+'|'+p.heightMm+'|'+(p.depthMm || 100);
+     if(!placements.has(dimensions))placements.set(dimensions,fit(room,slot,{...p,lengthMm:groupLength},s,doors,slotIntervals));
+     const placement=placements.get(dimensions);if(!placement)continue;
      const preferred=dot(slot.center,slot.tangent),parts=[];
      let cursor=-groupLength/2000;
      for(let index=0;index<count;index++){
@@ -222,5 +237,5 @@ globalThis.RadiatorSelection = (() => {
   result.loadStatus=heat?.status || 'manual';
   return result;
  }
- return {defaults,logMean,output,inside,section,surfaceIntervals,slots,fit,select,effective};
+ return {defaults,logMean,output,inside,section,surfaceIntervals,slots,fit,select,effective,eligibleWall};
 })();

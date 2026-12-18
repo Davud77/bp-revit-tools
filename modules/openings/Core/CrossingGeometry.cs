@@ -12,10 +12,13 @@ public readonly record struct Vector3(double X,double Y,double Z)
 public sealed record CrossingOptions(double Clearance=25,double Step=10,double DepthMargin=10,bool IncludeInsulation=true,bool IncludeLinks=true,
     double ClearanceHeight=-1,double ClearanceDiameter=-1,double MinSize=0,bool RoundForRound=true,bool MergeAdjacent=false,double MergeGap=0)
 {
+    public OpeningStandards Standards {get;init;}=new();
     [System.Text.Json.Serialization.JsonIgnore] public double HeightClearance=>ClearanceHeight<0?Clearance:ClearanceHeight;
     [System.Text.Json.Serialization.JsonIgnore] public double DiameterClearance=>ClearanceDiameter<0?Clearance:ClearanceDiameter;
     public void Validate()
-    {if(!new[]{ClearanceHeight,ClearanceDiameter,MinSize,MergeGap}.All(double.IsFinite)||ClearanceHeight>1000||ClearanceDiameter>1000||MinSize<0||MinSize>5000||MergeGap<0||MergeGap>5000)throw new InvalidOperationException("Запас по высоте и диаметру: до 1000 мм; минимальный размер и расстояние склейки: 0–5000 мм.");
+    {
+        Standards.Validate();
+        if(ClearanceHeight<0&&ClearanceHeight!=-1||ClearanceDiameter<0&&ClearanceDiameter!=-1||!new[]{ClearanceHeight,ClearanceDiameter,MinSize,MergeGap}.All(double.IsFinite)||ClearanceHeight>1000||ClearanceDiameter>1000||MinSize<0||MinSize>5000||MergeGap<0||MergeGap>5000)throw new InvalidOperationException("Запас по высоте и диаметру: до 1000 мм; минимальный размер и расстояние склейки: 0–5000 мм.");
         if(!new[]{Clearance,Step,DepthMargin}.All(double.IsFinite)||Clearance<0||Clearance>1000||Step<1||Step>1000||DepthMargin<1||DepthMargin>1000)throw new InvalidOperationException("Зазор: 0–1000 мм; округление и запас глубины: 1–1000 мм.");}
 }
 public static class CrossingGeometry

@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><DefineConstants>BOTPLUS_CORE</DefineConstants><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../modules/openings/Core/*.cs" Link="Core/%(Filename)%(Extension)" />
+    <Compile Include="../../modules/openings/UI/ManagerCells.cs;../../modules/openings/UI/Rules*.cs;../../modules/openings/UI/ManagerFilters.cs;../../modules/openings/GlobalUsings.cs;../../src/Shared/BotPlusUi.cs" Link="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

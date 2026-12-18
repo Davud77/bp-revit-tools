@@ -33,7 +33,7 @@ internal static class RibbonStyle
             case "Settings":Shape("M4,4 L28,4 L28,28 L4,28 Z",paper);Line(8,10,24,10);Line(8,16,18,16);Line(8,22,15,22);Bolt(6,2);break;
             case "Catalog":for(int i=0;i<3;i++){d.DrawEllipse(paper,outline,new Point(16,8+i*7),11,3.5);}Shape("M5,8 L5,22 M27,8 L27,22",null);d.DrawEllipse(paper,outline,new Point(16,22),11,3.5);Bolt(4,4);break;
             case "Import":Shape("M5,3 L20,3 L26,9 L26,29 L5,29 Z",paper);Line(9,12,20,12);Line(9,17,18,17);Shape("M14,20 L22,20 L22,16 L29,23 L22,30 L22,26 L14,26 Z",green);break;
-            case "Equipment":d.DrawRoundedRectangle(paper,outline,new Rect(4,4,24,24),3,3);d.DrawEllipse(Brushes.White,outline,new Point(16,16),8,8);d.DrawEllipse(blue,null,new Point(13,16),1.6,1.6);d.DrawEllipse(blue,null,new Point(19,16),1.6,1.6);break;
+            case "EquipmentMain": case "Equipment":d.DrawRoundedRectangle(paper,outline,new Rect(4,4,24,24),3,3);d.DrawEllipse(Brushes.White,outline,new Point(16,16),8,8);d.DrawEllipse(blue,null,new Point(13,16),1.6,1.6);d.DrawEllipse(blue,null,new Point(19,16),1.6,1.6);break;
             case "Lighting":d.DrawEllipse(new SolidColorBrush(Color.FromRgb(255,224,130)),outline,new Point(16,13),8,8);Shape("M12,21 L20,21 L19,27 L13,27 Z",paper);for(int i=0;i<5;i++){d.PushTransform(new RotateTransform(-60+i*30,16,13));Line(16,1,16,3);d.Pop();}break;
             case "Layout":d.DrawRectangle(paper,outline,new Rect(3,3,26,26));for(int x=0;x<3;x++)for(int y=0;y<3;y++)d.DrawEllipse(amber,null,new Point(9+x*7,9+y*7),2.4,2.4);break;
             case "Isolux":for(int i=0;i<4;i++)d.DrawEllipse(new SolidColorBrush(Color.FromArgb(255,(byte)(255-i*10),(byte)(90+i*45),(byte)(40+i*45))),i==3?outline:null,new Point(16,16),13-i*3.5,10-i*2.6);break;
@@ -67,6 +67,11 @@ internal static class RibbonStyle
             void Line(double x,double y,double a,double b)=>d.DrawLine(outline,new Point(x,y),new Point(a,b));
             void Arrow()=>Shape("M15,12 L23,12 L23,7 L30,16 L23,25 L23,20 L15,20 Z",green);
             if(name.StartsWith("BotPlusEom"))EomIcon(d,name["BotPlusEom".Length..],outline,blue,green,paper);
+            else if(name == "BotPlusParameterSum")
+            {
+                d.DrawRoundedRectangle(paper,outline,new Rect(2,2,28,28),4,4);
+                Shape("M7,6 H25 V11 H22 V9 H13 L20,16 L13,23 H22 V21 H25 V26 H7 V23 L15,16 L7,9 Z",blue);
+            }
             else if(name.StartsWith("OVMep")&&MepIcons.Draw(d,name)){}
             else if(name.StartsWith("BotPlusOpenView")||name.StartsWith("BotPlusViewRange")){MepIcons.Draw(d,name);}
             else if(name.Contains("Crossings")){d.DrawRoundedRectangle(paper,outline,new Rect(12,3,8,26),1,1);d.DrawRectangle(null,new Pen(blue,3.4),new Rect(2,12,28,8));d.DrawEllipse(Brushes.White,new Pen(green,2),new Point(16,16),4,4);}
@@ -106,6 +111,14 @@ internal static class RibbonStyle
             else if(name=="BotPlusRTFavorites"){Shape("M16,2 L20,11 L30,12 L23,19 L25,29 L16,24 L7,29 L9,19 L2,12 L12,11 Z",new SolidColorBrush(Color.FromRgb(236,184,75)));}
             else if(name=="BotPlusRTFeedback"){Shape("M3,5 L29,5 L29,23 L15,23 L8,29 L8,23 L3,23 Z",paper);Line(8,11,24,11);Line(8,17,20,17);}
             else if(name=="BotPlusRTSearch"){d.DrawEllipse(paper,new Pen(blue,2.6),new Point(13,13),8,8);d.DrawLine(new Pen(blue,3.2),new Point(19,19),new Point(28,28));}
+            else if (name == "BotPlusHotkeysSettings")
+            {
+                d.DrawRoundedRectangle(paper, outline, new Rect(2, 7, 28, 18), 3, 3);
+                for (int row = 0; row < 2; row++)
+                    for (int column = 0; column < 4; column++)
+                        d.DrawRectangle(blue, null, new Rect(6 + 5 * column, 11 + 4 * row, 3, 2));
+                Line(10, 21, 22, 21);
+            }
             else if(name.Contains("Settings")){for(int i=0;i<8;i++){d.PushTransform(new RotateTransform(i*45,16,16));d.DrawRoundedRectangle(paper,outline,new Rect(13,2.5,6,6.5),1,1);d.Pop();}d.DrawEllipse(paper,outline,new Point(16,16),9.5,9.5);d.DrawEllipse(blue,null,new Point(16,16),4.2,4.2);d.DrawEllipse(Brushes.White,null,new Point(16,16),1.7,1.7);}
             else if(name.Contains("Information")||name.Contains("Service")){Shape("M5,3 L22,3 L28,9 L28,29 L5,29 Z",paper);Line(21,3,21,10);Line(21,10,28,10);d.DrawEllipse(blue,null,new Point(17,20),6,6);d.DrawLine(new Pen(Brushes.White,2),new Point(17,19),new Point(17,24));d.DrawEllipse(Brushes.White,null,new Point(17,16),1,1);}
             else if(name.Contains("Update")||name.Contains("Continue")){d.DrawEllipse(paper,outline,new Point(16,16),12,12);Shape("M7,13 C9,5 23,5 25,13 M25,13 L25,6 M25,13 L18,13",null,new Pen(blue,2.2));Shape("M25,20 C22,28 9,27 7,20 M7,20 L7,27 M7,20 L14,20",null,new Pen(green,2.2));}

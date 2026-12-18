@@ -60,6 +60,7 @@ def build(manifest,target,config):
         'fills':manifest.get('fills',[]),'penTables':manifest.get('penTables',[])}
     catalog=copy.deepcopy(target)
     catalog['materials']=[{'sourceGuid':r['material']['attributeId']['guid'],'elementId':i+1} for i,r in enumerate(requests)]
+    catalog.pop('materialScope',None)
     catalog['compoundTypes']=[]
     rows,inventory=prepare(synthetic,source,catalog,config['rules'],True,config.get('portable'),config.get('referenceScale',100))
     graphics={r['materialGuid']:r for r in rows};assignments=[]

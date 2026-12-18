@@ -6,11 +6,44 @@ import unittest
 import numpy as np
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
-from prepare_stage_plan import prism_check,axis_curve
+from prepare_stage_plan import prism_check,axis_curve,scoped_grids
 from prepare_column_bodies import body_products
 
 
 class ColumnStageTests(unittest.TestCase):
+    def test_ifc4_indexed_grid_axis(self):
+        import ifcopenshell
+        m=ifcopenshell.file(schema='IFC4')
+        points=m.createIfcCartesianPointList2D([(0.,5.),(1000.,5.),(2000.,5.)])
+        curve=m.createIfcIndexedPolyCurve(points,[m.createIfcLineIndex((3,2,1))])
+        axis=m.createIfcGridAxis('A',curve,False)
+        line=axis_curve(axis,np.eye(4),.001)
+        self.assertEqual(line['start']['x'],0)
+        self.assertEqual(line['end']['x'],2)
+        curve.Segments=[m.createIfcArcIndex((1,2,3))]
+        with self.assertRaises(ValueError):axis_curve(axis,np.eye(4),.001)
+
+    def test_grid_without_guid_requires_unambiguous_visible_layer(self):
+        import tempfile,json
+        from types import SimpleNamespace as Row
+        scope={'guid':'scope','visibleLayerIndices':[2]}
+        headers=[{'index':2,'name':'axes'},{'index':3,'name':'hidden'}]
+        manifest={'source':{'layerCombination':scope},'elements':[]}
+        index=Row(source_guid=lambda grid:grid.guid)
+        def group(name,guid=''):
+            rep=Row(LayerAssignments=[Row(Name=name)])
+            return Row(guid=guid,Representation=Row(Representations=[rep]))
+        grids=[group('axes'),group('hidden'),group('axes','excluded'),group('unknown')]
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/'snapshot.json'
+            self.assertEqual(scoped_grids(grids,index,manifest,path),[])
+            snapshot={'layerCombination':scope,'attributes':{'Layer':{'headers':headers}}}
+            path.write_text(json.dumps(snapshot))
+            self.assertEqual(scoped_grids(grids,index,manifest,path),grids[:1])
+            headers.append({'index':4,'name':'axes'})
+            path.write_text(json.dumps(snapshot))
+            self.assertEqual(scoped_grids(grids,index,manifest,path),[])
+
     def prism(self):
         v=np.array([[x,y,z] for z in (0,3) for y in (-.2,.2) for x in (-.4,.4)])
         f=np.array([[0,2,3],[0,3,1],[4,5,7],[4,7,6],[0,1,5],[0,5,4],

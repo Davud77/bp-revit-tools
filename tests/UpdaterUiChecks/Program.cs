@@ -229,33 +229,128 @@ internal static class Program
             BotPlusTheme.Override = dark;
             var stored = new InsulationSettings();
             stored.Put("ADSK_Водопровод_Т3", "Труба стальная водогазопроводная Ø20х2,8", "K-Flex ST 13", 13);
-            var insulation = new InsulationWindow(new FakeInsulationModel(), stored.Clone(), ["ADSK_Водопровод_Т3"], insulationCount: 12) { ShowActivated = false, ShowInTaskbar = false };
+            var profilePath = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid() + ".json");
+            InsulationSelection? request = null;
+            var insulation = new InsulationWindow(new FakeInsulationModel(), stored.Clone(), ["ADSK_Водопровод_Т3"], prepare: selection => { request = selection; return 0; }, defaultsPath: profilePath) { ShowActivated = false, ShowInTaskbar = false };
             var warnings = new List<string>(); insulation.Warn = warnings.Add;
             insulation.Show(); insulation.UpdateLayout();
-            Check(All<Button>(insulation).Single(b => Equals(b.Content, "Удалить всю изоляцию…")).IsEnabled && !insulation.DeleteAllRequested,
-                "Bulk removal is available when the project has insulation and awaits confirmation");
+            var remove = All<Button>(insulation).Single(b => Equals(b.Content, "Удалить выделенную изоляцию…"));
+            Check(!remove.IsEnabled && !insulation.DeleteRequested, "No removal without selected rows");
+            var editor = insulation.CreateEditor();
+            editor.Show(); editor.UpdateLayout();
+            Check(editor.Selected.Single() == InsulationDefaults.Hot && editor.Rows[0].Thickness == "9"
+                && editor.Rows[15].InsulationName.EndsWith("(9-22)"), "T3 defaults");
+            editor.Rows[0].Thickness = "11";
+            editor.SelectSystem(InsulationDefaults.Cold);
+            Check(editor.Rows[0].Thickness == "6" && editor.Rows[0].InsulationName.EndsWith("(06-18)"), "B1 defaults");
+            editor.SelectSystem("");
+            Check(editor.Rows.Count >= 12 && editor.Rows[0].Thickness == "6" && editor.Rows[3].Thickness == ""
+                && editor.Rows[9].InsulationName.EndsWith("(E-60)"), "Insulation defaults from reference");
+            editor.Rows[0].Thickness = "7,5";
+            Check(editor.Accept() && InsulationDefaults.Read([], profilePath).Values.Get("", editor.Rows[0].Name)?.ThicknessMm == 7.5,
+                "Edited insulation defaults persist");
+            var reloaded = InsulationDefaults.Read([], profilePath);
+            Check(reloaded.Values.Rules.Count == 76 && reloaded.Find(InsulationDefaults.Hot, editor.Rows[0].Name)?.ThicknessMm == 11,
+                "Edited T3 persists across system changes without duplicate rules");
+            editor.Close();
+            reloaded.Values.Rules.RemoveAll(r => r.System != "");
+            reloaded.Save(profilePath);
+            var upgraded = InsulationDefaults.Read(["ADSK_Трубки теплоизоляционные А"], profilePath);
+            Check(upgraded.Values.Rules.Count(r => r.System == InsulationDefaults.Cold) == 34
+                && upgraded.Values.Rules.Count(r => r.System == InsulationDefaults.Hot) == 30
+                && upgraded.Values.Get("", editor.Rows[0].Name)?.ThicknessMm == 7.5, "Upgrade preserves old defaults");
+            foreach (var selected in new[] { new[] { "" }, new[] { InsulationDefaults.Cold, InsulationDefaults.Hot } })
+            {
+                var manager = new InsulationWindow(new WaterModel(), new(), selected, defaultsPath: profilePath);
+                manager.ApplyDefaults();
+                Check(manager.Rows.Single(r => r.SystemName == InsulationDefaults.Cold).Thickness == "6"
+                    && manager.Rows.Single(r => r.SystemName == InsulationDefaults.Hot).Thickness == "9", "Separate water systems");
+                if (selected.Length == 1)
+                {
+                    Check(manager.Rows.Single(r => r.SystemName == InsulationDefaults.Cold + ".1").Thickness == "6"
+                        && manager.Rows.Single(r => r.SystemName == InsulationDefaults.Cold + "1").Thickness != "6", "В1.1 uses В1, В11 remains independent");
+                    manager.SelectSystem(InsulationDefaults.Cold + ".1");
+                    manager.ShowActivated = false; manager.ShowInTaskbar = false; manager.Show();
+                    var profiles = manager.CreateEditor();
+                    Check(profiles.Selected.Single() == InsulationDefaults.Cold, "Branch opens base settings");
+                    foreach (var key in new[] { "ADSK_Водопровод_В2", "ADSK_Водопровод_Т4", "ADSK_Водопровод_В11" })
+                    {
+                        profiles.SelectSystem(key);
+                        Check(profiles.Selected.Single() == key && profiles.Rows.Count == 1, "Project systems appear in settings");
+                    }
+                    profiles.Close();
+                    manager.Rows.Single().Thickness = "12";
+                    manager.SelectSystem(InsulationDefaults.Cold);
+                    Check(manager.Rows.Single().Thickness == "6", "Branch editing is independent");
+                }
+                Check(manager.Accept() && manager.Result!.Resolve(InsulationDefaults.Cold, WaterModel.Name)?.ThicknessMm == 6
+                    && manager.Result!.Resolve(InsulationDefaults.Hot, WaterModel.Name)?.ThicknessMm == 9, "Apply B1 and T3 independently");
+                manager.Close();
+            }
+            System.IO.File.Delete(profilePath);
+            var scope = new InsulationSelection([("B1", "Pipe"), ("B2", "Other")], InsulationCategories.Pipes);
+            Check(scope.Matches("B1", "Pipe") && !scope.Matches("B2", "Pipe") && !scope.Matches("B1", "Other")
+                && !scope.Matches(null, "Pipe"), "Insulation removal requires selected system and row");
             Check(insulation.Rows.Count == 3 && insulation.Rows[0].Type == "K-Flex ST 13" && insulation.Rows[0].Insulated == "4 из 12" && insulation.Rows[1].Type == InsulationPolicy.NoInsulation, "Pipes of the system with stored rule");
             Check(insulation.Selected.SequenceEqual(["ADSK_Водопровод_Т3"]), "Starts on the selected pipes' systems");
             Check(insulation.Rows[0].InsulationName == InsulationPolicy.DefaultNameTemplate && insulation.Title == "Менеджер изоляций", "Default insulation name template, window title");
             var insulationGrid = All<DataGrid>(insulation).Single();
+            var byCategory = All<Button>(insulation).Single(b => Equals(b.Content, "Удалить изоляцию по категории ▾"));
+            var actions = byCategory.ContextMenu.Items.OfType<MenuItem>().ToArray();
+            Check(byCategory.IsEnabled && actions.Length == 3, "Category removal available without a selected row");
+            foreach (var (item, flag) in actions.Zip(new[] { InsulationCategories.Pipes, InsulationCategories.Fittings, InsulationCategories.Accessories }))
+            {
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Check(request?.Categories == flag && request.Matches(InsulationDefaults.Hot, "any")
+                    && !request.Matches(InsulationDefaults.Cold, "any"), "Category removal scoped to chosen systems");
+            }
+            insulationGrid.SelectedItem = insulation.Rows[0];
+            actions[2].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(request?.Categories == InsulationCategories.Accessories && request.Matches(InsulationDefaults.Hot, insulation.Rows[0].Name)
+                && !request.Matches(InsulationDefaults.Hot, insulation.Rows[1].Name) && !insulation.DeleteRequested,
+                "Row selection restricts accessory removal and empty results do not delete");
+            Check(warnings.Count == 4, "Empty previews are reported");
+            warnings.Clear();
+            Check(remove.IsEnabled, "One selected row enables removal");
+            insulationGrid.UnselectAll();
+            Check(!remove.IsEnabled, "Clearing the selection disables removal");
+            Check(insulationGrid.Columns[1] is DataGridTextColumn { Header: "Система", IsReadOnly: true }
+                && insulation.Rows.All(r => r.SystemName == InsulationDefaults.Hot), "Read-only system column");
             var rowType = All<ComboBox>(insulationGrid).First(box => ReferenceEquals(box.DataContext, insulation.Rows[0]));
             Check(rowType.IsEnabled && Equals(rowType.SelectedItem, "K-Flex ST 13"),
                 "Insulation type is an enabled dropdown in the displayed cell");
             var copied = new InsulationRow();
-            foreach (var column in insulationGrid.Columns.Skip(4)) insulation.Fill(column, insulation.Rows[0], [copied]);
+            foreach (var column in insulationGrid.Columns.Skip(5)) insulation.Fill(column, insulation.Rows[0], [copied]);
             Check(copied.Type == insulation.Rows[0].Type && copied.Thickness == insulation.Rows[0].Thickness
                 && copied.InsulationName == insulation.Rows[0].InsulationName && copied.Edited, "Fill handle copies type, thickness and name into editable rows");
             var categoryMenu = All<Button>(insulation).Single(b => Equals(b.Content, "Что изолировать ▾")).ContextMenu;
             var categoryItems = categoryMenu.Items.OfType<MenuItem>().ToArray();
             Check(categoryItems.Select(item => item.IsChecked).SequenceEqual([true, true, false])
                 && categoryItems.All(item => item.StaysOpenOnClick), "Category dropdown defaults to pipes and fittings and supports multiple selections");
+            categoryMenu.PlacementTarget = All<Button>(insulation).Single(b => b.ContextMenu == categoryMenu);
+            categoryMenu.IsOpen = true;
+            categoryMenu.UpdateLayout();
+            Check(All<Border>(categoryMenu).First().Background == insulation.Resources["BP.Panel"]
+                && categoryItems.All(item => item.Foreground == (dark ? Brushes.White : insulation.Resources["BP.Text"]))
+                && categoryItems.All(item => All<System.Windows.Shapes.Path>(item).Single().IsVisible == item.IsChecked),
+                "Category menu palette and checks");
+            if (args.Length > 0)
+            {
+                var png = new RenderTargetBitmap((int)Math.Ceiling(categoryMenu.ActualWidth), (int)Math.Ceiling(categoryMenu.ActualHeight), 96, 96, PixelFormats.Pbgra32);
+                png.Render(categoryMenu);
+                var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(png));
+                using var output = File.Create(Path.Combine(args[0], dark ? "categories-dark.png" : "categories-light.png"));
+                encoder.Save(output);
+            }
+            categoryMenu.IsOpen = false;
             categoryItems[1].IsChecked = false;
             categoryItems[2].IsChecked = true;
             All<CheckBox>(insulation).Single(b => Equals(b.Content, "Не восстанавливать изоляцию, снятую вручную")).IsChecked = true;
             insulation.Rows[0].InsulationName = "Изоляция K-Flex ø{Ø}";
             insulation.SelectSystems("ADSK_Водопровод_Т3", "ADSK_Водопровод_В1"); insulation.UpdateLayout();
-            Check(insulation.Rows.Count == 4 && insulation.Rows.First(r => r.Name.StartsWith("Труба PP-R PN20 Ø25")).Count == 25, "Several systems: pipes merged by name");
-            Check(insulation.Rows.First(r => r.Name.Contains("Ø20х2,8")).Type == InsulationPolicy.Mixed, "Different rules across systems shown as mixed");
+            Check(insulation.Rows.Count == 5 && insulation.Rows.Single(r => r.Name.EndsWith("Ø25") && r.SystemName == InsulationDefaults.Cold).Count == 18
+                && insulation.Rows.Single(r => r.Name.EndsWith("Ø25") && r.SystemName == InsulationDefaults.Hot).Count == 7, "Counts per pipe and system");
+            Check(insulation.Rows.First(r => r.Name.Contains("Ø20х2,8")).Type == "K-Flex ST 13", "A pipe present in only one system keeps its own rule");
             if (args.Length > 0)
             {
                 var image = new RenderTargetBitmap((int)Math.Ceiling(insulation.ActualWidth), (int)Math.Ceiling(insulation.ActualHeight), 96, 96, PixelFormats.Pbgra32);
@@ -274,7 +369,8 @@ internal static class Program
             Check(insulation.Rows.Count == 2 && warnings.Count == 1 && insulation.Selected.SequenceEqual(["ADSK_Водопровод_В1"]), "Invalid thickness keeps the systems: switching refused");
             insulation.Rows[0].Thickness = "19";
             insulation.SelectSystem("");
-            Check(insulation.Rows.Count == 4 && insulation.Selected.SequenceEqual([""]), "«Все системы» lists every pipe of the project");
+            Check(insulation.Rows.Count(r => r.Name.EndsWith("Ø25")) == 2, "All systems retain separate rows");
+            Check(insulation.Rows.Count == 5 && insulation.Selected.SequenceEqual([""]), "«Все системы» lists every pipe of the project");
             Check(insulation.Accept() && insulation.Result is { } saved
                 && saved.Categories == (InsulationCategories.Pipes | InsulationCategories.Accessories) && saved.PreserveManualRemovals
                 && saved.Resolve("ADSK_Водопровод_Т3", "Труба стальная водогазопроводная Ø20х2,8")!.InsulationType == "Energoflex Super 9"
@@ -413,6 +509,14 @@ internal static class Program
         app.Shutdown();
         Console.WriteLine("PASS updater window: scopes by type mark, ignore mark hidden, name/quantity examples, built-in parameters, BIM2B buttons, system names preview, pipe insulation window, light/dark layout");
     }
+}
+
+internal sealed class WaterModel : IInsulationModel
+{
+    public const string Name = "Труба из сшитого полиэтилена Ø16×2.2";
+    public IReadOnlyList<string> Systems() => [InsulationDefaults.Cold, InsulationDefaults.Hot, InsulationDefaults.Cold + ".1", InsulationDefaults.Cold + "1", "ADSK_Водопровод_В2", "ADSK_Водопровод_Т4"];
+    public IReadOnlyList<PipeGroup> Pipes(IReadOnlyCollection<string> systems) => [new(Name, 1, "16", 0)];
+    public IReadOnlyList<string> InsulationTypes() => ["ADSK_Трубки теплоизоляционные А"];
 }
 
 internal sealed class FakeInsulationModel : IInsulationModel

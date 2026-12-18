@@ -19,8 +19,9 @@ function fillRadiatorInputs(){
  fillRadiatorSeries();
 }
 function recalculateRadiators(){
- radiatorPlans=new Map(rooms.map(room=>[room.key,radiatorEngine.select(room,results.get(room.key),openings,radiatorProducts(),radiatorSettings,settings,currentThermalOverrides())]));
- radiatorSave();renderRadiatorTable();renderRadiatorCard(rooms.find(r=>r.key===selectedKey));refreshRadiatorScene();refresh3D();
+ const products=radiatorProducts(),inputs=currentThermalOverrides();
+ radiatorPlans=new Map(rooms.map(room=>[room.key,radiatorEngine.select(room,results.get(room.key),openingsByRoom.get(room.key) || [],products,radiatorSettings,settings,inputs)]));
+ radiatorSave();renderRadiatorTable();renderRadiatorCard(roomsByKey.get(selectedKey));refresh3D();
 }
 function renderRadiatorTable(){
  const fragment=document.createDocumentFragment();let count=0,wattsInstalled=0,selected=0;

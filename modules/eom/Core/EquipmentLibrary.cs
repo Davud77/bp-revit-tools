@@ -24,6 +24,15 @@ internal sealed record EquipmentLibrary(string Folder, IndexedFamily[] Entries)
     static readonly Regex BackupName = new(@"\.\d{4}\.rfa$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     static readonly byte[] PngHeader = [137, 80, 78, 71, 13, 10, 26, 10];
 
+    // 2.1.16 stores paths relative to the index. Never reconstruct a file from the display name.
+    internal string FilePath(IndexedFamily entry) => Path.GetFullPath(Path.Combine(Folder, entry.File));
+
+    internal string[] ProjectFamilyPaths(int category, string family) =>
+        Entries.Where(entry => entry.Category == category &&
+            (string.Equals(entry.Name, family, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(Path.GetFileNameWithoutExtension(entry.File), family, StringComparison.OrdinalIgnoreCase)))
+            .Select(FilePath).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+
     internal sealed record Scan(EquipmentLibrary Library, int Skipped);
 
     internal static EquipmentLibrary Load()
@@ -33,8 +42,11 @@ internal sealed record EquipmentLibrary(string Folder, IndexedFamily[] Entries)
         return new(value?.Folder ?? "", value?.Entries ?? []);
     }
 
-    internal static int[]? LoadCategories() => Read<int[]>("equipment-categories.json");
-    internal static void SaveCategories(int[] categories) => Write("equipment-categories.json", categories);
+    internal sealed record CategorySettings(string Profile, int[] Custom);
+    internal static CategorySettings LoadCategories(int[] defaults) =>
+        Read<CategorySettings>("equipment-profile.json") is { Custom: not null, Profile: not null } saved
+            ? saved : new("Пользовательский", Read<int[]>("equipment-categories.json") ?? defaults);
+    internal static void SaveCategories(CategorySettings settings) => Write("equipment-profile.json", settings);
     internal static string? LoadFolder() => Read<string>("equipment-library-folder.json");
     internal static void SaveFolder(string folder) => Write("equipment-library-folder.json", folder);
 
