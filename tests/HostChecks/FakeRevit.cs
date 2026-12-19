@@ -21,8 +21,8 @@ namespace Autodesk.Revit.UI
             return new();
         }
     }
-    public class RibbonPanel { public void AddItem(PushButtonData data) { } }
-    public class PushButtonData { public string AvailabilityClassName {get;set;}=""; public string ToolTip {get;set;}=""; public PushButtonData(string id,string text,string assembly,string type) { } }
+    public class RibbonPanel { public static readonly List<string> Buttons = []; public void AddItem(PushButtonData data) => Buttons.Add(data.Id); }
+    public class PushButtonData { public string Id {get;} public string AvailabilityClassName {get;set;}=""; public string ToolTip {get;set;}=""; public PushButtonData(string id,string text,string assembly,string type) { Id = id; } }
     public static class TaskDialog { public static void Show(string title, string message) => State.Errors.Add(message); }
 }
 namespace Autodesk.Revit.Exceptions { public class ArgumentException : System.ArgumentException { } }
@@ -84,6 +84,7 @@ namespace BotPlus.RT { public sealed class ScheduleNumberingCommand { } public s
     internal static class ScheduleContext { public static void Attach(Autodesk.Revit.UI.UIControlledApplication app){} public static void Detach(Autodesk.Revit.UI.UIControlledApplication app){} } }
 namespace BotPlus.RT { internal static class StartupUpdates { public static void Attach(Autodesk.Revit.UI.UIControlledApplication app){} public static void Detach(Autodesk.Revit.UI.UIControlledApplication app){} } }
 namespace BotPlus.RT { public sealed class HostAvailable{} }
+namespace BotPlus.RT { public sealed class SheetManagerCommand { } public sealed class SheetStampCommand { } public sealed class SheetExportCommand { } }
 namespace BotPlus.RT { public sealed class OpenViewCommand { } public sealed class OpenViewAvailable { } public sealed class ViewRangeCommand { } public sealed class ViewRangeAvailable { }
     internal static class ViewportContext { public const string ButtonName = "BotPlusOpenView"; public static void Attach(Autodesk.Revit.UI.UIControlledApplication app){} public static void Detach(Autodesk.Revit.UI.UIControlledApplication app){} } }
 namespace BotPlus.RT
@@ -117,3 +118,5 @@ namespace BotPlus.RT
         public static void Detach(Autodesk.Revit.UI.UIControlledApplication app) {}
     }
 }
+
+namespace BotPlus.RT.Tags.RevitApi { public sealed class AutoTagCommand { } public sealed class NormalizeTagsCommand { } }

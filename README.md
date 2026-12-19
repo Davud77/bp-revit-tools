@@ -17,9 +17,9 @@ BotPlus RT объединяет перенос моделей Archicad, рабо
 2. Откройте **BotPlus RT → Настройки → Модули**, выберите модули и перезапустите Revit. Введите часть названия в **Поиск команд** или выберите раздел на ленте.
 3. Для PLN откройте проект в Archicad с Tapir (в поставке Tapir 1.8.0 для Archicad 25–30). Для 3D нужен браузер с WebGL. Three.js встроен в HTML, поэтому просмотр работает без интернета.
 
-### Что появилось после [релиза 2.2.8](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.2.8)
+### Новое в [BotPlus RT 2.3.9](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.3.9)
 
-На снимке показан раздел **Основная** в сборке 2.3.8. Следующие команды есть в разрабатываемой версии 2.3.x. В установщик 2.2.8 они ещё не входят.
+Команды **Листы** и **Марки** находятся в разделе **Основная**. На снимке выше показана лента сборки 2.3.8.
 
 | Панель | Что можно сделать |
 | --- | --- |
@@ -27,9 +27,11 @@ BotPlus RT объединяет перенос моделей Archicad, рабо
 | Листы · Штамп | Заполнять основную надпись по форме 3 на одном листе или сразу на группе. Указывать должности, фамилии и даты, проверять количество листов в комплекте. |
 | Листы · Экспорт листов | Выбрать листы, настроить порядок по коллекциям, разделам, основным надписям и номерам. Экспортировать в отдельные PDF или общий PDF, а также в DWG, DXF, DWF и DWFx. |
 | Марки · Авторасстановка | Задать правила в профиле и расставить марки на активном виде или на нескольких видах из диспетчера проекта. |
-| Марки · Нормализация | Подогнать длину полок под текст и выровнять перегибы выносок у выделенных марок или на выбранных видах. |
+| Марки · Нормализация | Подогнать длину полок под текст и выровнять перегибы выносок у выделенных марок или на выбранных видах. Компактное размещение включается отдельно. |
 
-### Команды и ограничения версии 2.2.8
+Для аксонометрии вентиляции профиль ОВ использует `ADSK_Марка` у кровельного оборудования. Для многострочных марок воздуховодов длина полки зависит от самой длинной строки. Исправлено восстановление цвета вкладок при переключении видов.
+
+### Остальные команды и ограничения
 
 | Панель | Возможности |
 | --- | --- |
@@ -42,7 +44,7 @@ BotPlus RT объединяет перенос моделей Archicad, рабо
 | Ac2Revit · JSON | Запуск экспорта с рабочего стола до открытия Revit. Выбор комбинации слоёв Archicad или всех слоёв. Выбор категорий с автоматическим включением основ и границ, Mesh → топотело, перенос цветов и штриховок. Проверка manifest.json и pipeline.json, импорт JSON, возобновление сеанса, папка обмена и отчёты по GUID. |
 | [ИОС · MEP](docs/MEP-SYSTEMS.md) | Апдейтер формирует наименования и количества по правилам категории и типа с учётом запаса, единиц и округления. Пересчёт вручную или при создании и изменении элементов. |
 | ИОС · MEP | Соединение коннекторов и прямых участков, подключение диффузоров, разъединение и отключение веток. Выравнивание по оси, высоте и вертикали, параллельные трассы с шагом между осями или гранями. Поворот вокруг коннектора, по кривой и установка лотка на ребро. |
-| ИОС · MEP | Назначение типа и толщины изоляции существующим и новым трубам по системам. Настройка имён систем. Удаление изоляции по категории для труб, фитингов и арматуры с предварительным подсчётом. Нумерация стояков по плану или перенос номера одного сегмента на весь стояк. |
+| ИОС · MEP | Назначение типа и толщины изоляции существующим и новым трубам по системам. Настройка имён систем. Для Т4 и её ветвей используются значения изоляции Т3, если нет своих. Удаление изоляции по категории для труб, фитингов и арматуры с предварительным подсчётом. Нумерация стояков по плану или перенос номера одного сегмента на весь стояк. |
 | [Отверстия · Openings](docs/OPENINGS.md) | Поиск пересечений в проекте и связях с учётом изоляции, запаса, округления и объединения. Из выбранных проходов через прямые стены и горизонтальные перекрытия создаются задания. Коллизии между сетями выводятся отдельно. |
 | Отверстия · Openings | Ручные круглые и прямоугольные задания, копирование по уровням, объединение, шахты, 3D и цветовые статусы. Реестр RVT, история, согласование ИОС, АР и КР, обмен JSON или через связь. После согласования можно выполнить или снять вырезы. |
 | Семейства · База УГО | Поиск и фильтрация семейств проекта и библиотеки по разделам. Загрузка RFA и размещение типов на плане перетаскиванием. |
@@ -78,9 +80,9 @@ BotPlus RT brings Archicad transfer, MEP modeling, heating and electrical calcul
 2. Open **BotPlus RT → Настройки → Модули** (Settings → Modules), select modules and restart Revit. Search by command name or pick a discipline on the ribbon.
 3. For PLN transfer, open the project in Archicad with Tapir. Setup includes Tapir 1.8.0 for Archicad 25–30. The HTML viewer embeds Three.js and works offline in a WebGL browser.
 
-### Changes since [release 2.2.8](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.2.8)
+### New in [BotPlus RT 2.3.9](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.3.9)
 
-The screenshot shows the **Основная** (Main) section in build 2.3.8. The following commands are in development for 2.3.x and are unavailable in the 2.2.8 installer.
+Find **Sheets** and **Tags** in the **Основная** (Main) section. The screenshot above shows the ribbon in build 2.3.8.
 
 | Panel | Features |
 | --- | --- |
@@ -88,9 +90,11 @@ The screenshot shows the **Основная** (Main) section in build 2.3.8. The
 | Sheets · Title blocks | Fill in Form 3 title blocks individually or in groups. Enter roles, names and dates and review the sheet count for a set. |
 | Sheets · Export | Order sheets by collection, discipline, title block and number. Export separate PDFs or a combined PDF, or choose DWG, DXF, DWF or DWFx. |
 | Tags · Automatic placement | Apply profile rules to the active view or multiple views selected in the Project Browser. |
-| Tags · Normalization | Fit leader shoulders to text and align leader elbows for selected tags or entire views. |
+| Tags · Normalization | Fit leader shoulders to text and align leader elbows for selected tags or entire views. Compact placement is optional. |
 
-### Commands and limitations in 2.2.8
+The ventilation axonometric profile reads `ADSK_Марка` for rooftop equipment. The longest line determines the shoulder length for multiline duct tags. View tabs now restore their colors when switching views.
+
+### Other commands and limitations
 
 | Panel | Features |
 | --- | --- |
@@ -103,7 +107,7 @@ The screenshot shows the **Основная** (Main) section in build 2.3.8. The
 | Ac2Revit · JSON | Start an export from the desktop panel before opening Revit. Choose an Archicad layer combination or all layers. Select categories with automatic host and boundary inclusion, convert meshes to toposolids and transfer colors and fills. Validate manifest.json or pipeline.json, import JSON, resume sessions and inspect exchange files and GUID logs. |
 | [ИОС · MEP](docs/MEP-SYSTEMS.md) | Build names and quantities from category and type rules with allowances, units and rounding. Recalculate on demand or when elements are created or edited. |
 | ИОС · MEP | Join connectors and straight runs, connect diffusers and disconnect fittings or branches. Align axes, elevations and vertical runs. Route parallel runs by centerline or face spacing. Rotate about a connector, follow a curve or turn a tray on edge. |
-| ИОС · MEP | Apply insulation types and thicknesses by system to existing and new pipes. Configure system names and review counts before removing insulation by category from pipes, fittings or accessories. Number risers in plan order or propagate a segment number throughout the riser. |
+| ИОС · MEP | Apply insulation types and thicknesses by system to existing and new pipes. T4 and its branches inherit T3 insulation defaults unless overridden. Configure system names and review counts before removing insulation by category from pipes, fittings or accessories. Number risers in plan order or propagate a segment number throughout the riser. |
 | [Отверстия · Openings](docs/OPENINGS.md) | Find clashes in the host and links with insulation, clearance, rounding and merging rules. Create requests for selected penetrations through straight walls and horizontal slabs. Review clashes between services separately. |
 | Отверстия · Openings | Create round or rectangular requests manually, copy across levels, merge, group into shafts and inspect color-coded status in 3D. Track revisions and MEP, architectural and structural approvals in RVT. Exchange via JSON or links. Create or remove approved cuts. |
 | Families · Symbol library | Search project and library families, filter by discipline, load RFA files and drag types onto a plan to place them. |

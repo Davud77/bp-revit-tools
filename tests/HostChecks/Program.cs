@@ -12,8 +12,14 @@ var host = new BotPlus.RT.Application();
 if (host.OnStartup(app) != Result.Succeeded) throw new Exception("Startup failed " + string.Join(", ", State.Errors));
 if (!app.Tabs.SetEquals(["BotPlus RT"]) || app.Panels[0] != "BotPlus")
     throw new Exception("The host must create one ribbon tab with BotPlus at the start");
-if (!app.Panels.TakeLast(3).SequenceEqual(["Виды", "Копирование", "Горячие клавиши"]))
-    throw new Exception("The Hotkeys panel must follow Views and Copying");
+if (!app.Panels.TakeLast(4).SequenceEqual(["Виды", "Листы", "Копирование", "Горячие клавиши"]))
+    throw new Exception("Unexpected position of Sheets panel");
+if (!RibbonPanel.Buttons.Where(id => id.StartsWith("BotPlusSheet")).SequenceEqual(
+    ["BotPlusSheetManager", "BotPlusSheetStamp", "BotPlusSheetExport"]))
+    throw new Exception("Incorrect sheet commands");
+if (!RibbonPanel.Buttons.Where(id => id.EndsWith("Tags")).SequenceEqual(
+    ["BotPlusMatchTags", "BotPlusCopyTags", "BotPlusAutoTags", "BotPlusNormalizeTags"]))
+    throw new Exception("Incorrect tag commands");
 host.OnShutdown(app);
 if (!State.Calls.SequenceEqual(new[] { "start:mcp", "start:ac2revit", "start:ov", "start:openings", "start:ugo", "start:eom", "start:hotkeys", "stop:hotkeys", "stop:eom", "stop:ugo", "stop:openings", "stop:ov", "stop:ac2revit", "stop:mcp" }))
     throw new Exception("Incorrect module order");
@@ -52,7 +58,7 @@ Console.WriteLine("PASS partial startup failure cleans up handlers and reports t
 
 State.Calls.Clear();
 var configuredApp = new UIControlledApplication();
-BotPlus.Shared.BotPlusSettings.HiddenPanels.UnionWith(["MCP", "Ac2Revit", "Отверстия", "ЭОМ", "Марки", "Спецификации", "Виды", "Копирование", "Горячие клавиши"]);
+BotPlus.Shared.BotPlusSettings.HiddenPanels.UnionWith(["MCP", "Ac2Revit", "Отверстия", "ЭОМ", "Марки", "Спецификации", "Виды", "Листы", "Копирование", "Горячие клавиши"]);
 if (host.OnStartup(configuredApp) != Result.Succeeded) throw new Exception("Disabled module started");
 host.OnShutdown(configuredApp);
 if (!State.Calls.SequenceEqual(new[] { "start:ov", "start:ugo", "stop:ugo", "stop:ov" }) || !configuredApp.Panels.SequenceEqual(new[] { "BotPlus", "Избранное" }))

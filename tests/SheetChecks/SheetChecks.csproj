@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/BotPlus.RT/SheetList.cs" Link="SheetList.cs" />
+    <Compile Include="../../src/BotPlus.RT/SheetExportFiles.cs" Link="SheetExportFiles.cs" />
+    <Compile Include="../../src/BotPlus.RT/SheetExportSettings.cs" Link="SheetExportSettings.cs" />
+    <Compile Include="../../src/BotPlus.RT/SheetStampWindow.cs" Link="SheetStampWindow.cs" />
+    <Compile Include="../../src/BotPlus.RT/SheetWindow.cs" Link="SheetWindow.cs" />
+    <Compile Include="../../src/Shared/BotPlusUi.cs" Link="BotPlusUi.cs" />
+  </ItemGroup>
+</Project>

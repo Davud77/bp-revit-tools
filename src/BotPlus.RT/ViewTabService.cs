@@ -56,6 +56,9 @@ internal sealed class ViewTabService : IExternalEventHandler
         instance.Clear();
         instance.options=value;
         instance.next=0;
+        if(instance.main!=null && value.Enabled)
+            try { instance.RefreshPanels(); }
+            catch(Exception error) { Trace.WriteLine(error); instance.Clear(); }
     }
 
     void Clear()
@@ -65,12 +68,21 @@ internal sealed class ViewTabService : IExternalEventHandler
         strips.Clear();
     }
 
-    void Activated(object? sender,ViewActivatedEventArgs e) => next=0;
+    void Activated(object? sender,ViewActivatedEventArgs e)
+    {
+        if(options.Enabled && sender is UIApplication ui)Refresh(ui);
+        next=0; // Reconcile containers created after ViewActivated.
+    }
 
     void Idle(object? sender,IdlingEventArgs e)
     {
         if(!options.Enabled || sender is not UIApplication ui || Environment.TickCount64<next)return;
         next=Environment.TickCount64+450;
+        Refresh(ui);
+    }
+
+    void Refresh(UIApplication ui)
+    {
         try
         {
             if(ui.ActiveUIDocument?.Document is not { } active)
@@ -107,27 +119,33 @@ internal sealed class ViewTabService : IExternalEventHandler
                 }
                 catch(Exception error){Trace.WriteLine(error.Message);}
             }
-            var roots=new List<DependencyObject>{main};
-            if(System.Windows.Application.Current is { } application)
-                roots.AddRange(application.Windows.OfType<Window>().Where(w=>w.IsVisible && w.GetType().Name=="LayoutDocumentFloatingWindowControl"));
-            var panels=roots.SelectMany(ViewTabStrip.Find<DocumentPaneTabPanel>)
-                .Where(p=>p.IsVisible && VisualTreeHelper.GetParent(p) is Grid).ToHashSet();
-            foreach(var old in strips.Keys.Except(panels).ToList())
-            {
-                strips[old].Dispose(); strips.Remove(old);
-            }
-            foreach(var panel in panels)
-            {
-                if(!strips.TryGetValue(panel,out var strip))
-                    strips[panel]=strip=new ViewTabStrip(panel,options,Menu);
-                strip.Update(docs);
-            }
+            RefreshPanels();
         }
         catch(Exception error)
         {
             Trace.WriteLine("BotPlus tabs: "+error);
             Clear();
             next=Environment.TickCount64+5000;
+        }
+    }
+
+    void RefreshPanels()
+    {
+        if(main==null)return;
+        var roots=new List<DependencyObject>{main};
+        if(System.Windows.Application.Current is { } application)
+            roots.AddRange(application.Windows.OfType<Window>().Where(w=>w.IsVisible && w.GetType().Name=="LayoutDocumentFloatingWindowControl"));
+        var panels=roots.SelectMany(ViewTabStrip.Find<DocumentPaneTabPanel>)
+            .Where(p=>p.IsVisible && VisualTreeHelper.GetParent(p) is Grid).ToHashSet();
+        foreach(var old in strips.Keys.Except(panels).ToList())
+        {
+            strips[old].Dispose(); strips.Remove(old);
+        }
+        foreach(var panel in panels)
+        {
+            if(!strips.TryGetValue(panel,out var strip))
+                strips[panel]=strip=new ViewTabStrip(panel,options,Menu);
+            strip.Update(docs);
         }
     }
 

@@ -35,6 +35,8 @@ public sealed class Application : IExternalApplication
                 var tags=application.CreateRibbonPanel("BotPlus RT","Марки");
                 tags.AddItem(new PushButtonData("BotPlusMatchTags","Сопоставить",typeof(Application).Assembly.Location,typeof(MatchTagCommand).FullName!){ToolTip="Выберите эталонную марку, затем обведите марки рамкой. Каждая группа сопоставляется сразу. Esc — завершить."});
                 tags.AddItem(new PushButtonData("BotPlusCopyTags","Копировать\nмарки",typeof(Application).Assembly.Location,typeof(CopyTagCommand).FullName!){ToolTip="Выберите эталонную марку, затем обведите оборудование рамкой. Марки создаются сразу. Область копирования — в строке под лентой. Esc — завершить."});
+                tags.AddItem(new PushButtonData("BotPlusAutoTags","Авторасстановка",typeof(Application).Assembly.Location,typeof(Tags.RevitApi.AutoTagCommand).FullName!){ToolTip="Расставить марки по правилам профиля на активном виде или на видах, выбранных в диспетчере проекта."});
+                tags.AddItem(new PushButtonData("BotPlusNormalizeTags","Нормализация",typeof(Application).Assembly.Location,typeof(Tags.RevitApi.NormalizeTagsCommand).FullName!){ToolTip="Подобрать длину полок под текст и выровнять перегибы выносок по горизонтали до 2 мм. Обработать выделенные марки, активный вид или виды из диспетчера."});
             }
             if (!BotPlusSettings.HiddenPanels.Contains("Спецификации"))
             {
@@ -55,6 +57,16 @@ public sealed class Application : IExternalApplication
                     { ToolTip = "Управление секущим диапазоном плана с помощью ползунков: уровень и смещение каждой плоскости, изменения видны сразу.",
                       AvailabilityClassName = typeof(ViewRangeAvailable).FullName! });
                 ViewportContext.Attach(application);
+            }
+            if (!BotPlusSettings.HiddenPanels.Contains("Листы"))
+            {
+                var sheets = application.CreateRibbonPanel("BotPlus RT", "Листы");
+                sheets.AddItem(new PushButtonData("BotPlusSheetManager", "Менеджер\nлистов", typeof(Application).Assembly.Location,
+                    typeof(SheetManagerCommand).FullName!) { ToolTip = "Создать, дублировать, переименовать и перенумеровать листы." });
+                sheets.AddItem(new PushButtonData("BotPlusSheetStamp", "Штамп", typeof(Application).Assembly.Location,
+                    typeof(SheetStampCommand).FullName!) { ToolTip = "Просмотреть и заполнить угловую основную надпись листа по форме 3." });
+                sheets.AddItem(new PushButtonData("BotPlusSheetExport", "Экспорт\nлистов", typeof(Application).Assembly.Location,
+                    typeof(SheetExportCommand).FullName!) { ToolTip = "Экспорт выбранных листов в PDF, DWG, DXF, DWF и DWFx." });
             }
             if (!BotPlusSettings.HiddenPanels.Contains("Копирование"))
             {

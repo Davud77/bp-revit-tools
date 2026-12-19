@@ -1,0 +1,411 @@
+<Window x:Class="BotPlus.RT.Tags.UI.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:BotPlus.RT.Tags.UI.ViewModels"
+        Title="BotPlus RT · Авторасстановка марок"
+        Width="1160"
+        Height="760"
+        MinWidth="1000"
+        MinHeight="640"
+        WindowStartupLocation="CenterOwner">
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="10"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="12"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header: Profile selection -->
+        <Border Grid.Row="0" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="Профиль настроек" VerticalAlignment="Center" FontWeight="SemiBold" Margin="0,0,10,0"/>
+                <ComboBox x:Name="ProfilePicker" Grid.Column="1" MinHeight="28"
+                          ItemsSource="{Binding Profiles}" TextSearch.TextPath="Name"
+                          SelectedItem="{Binding SelectedProfile, Mode=TwoWay}" ToolTip="{Binding ProfileName}">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="10,0,0,0">
+                    <Button Content="+ Новый" Command="{Binding AddProfileCommand}" Margin="0,0,6,0" BorderBrush="{DynamicResource BP.Border}"/>
+                    <Button Content="Копировать" Command="{Binding DuplicateProfileCommand}" Margin="0,0,6,0" BorderBrush="{DynamicResource BP.Border}"/>
+                    <Button Content="Редактировать" Command="{Binding EditProfileCommand}" Margin="0,0,6,0"/>
+                    <Button Content="Удалить" Command="{Binding DeleteProfileCommand}" BorderBrush="{DynamicResource BP.Border}" Foreground="{DynamicResource BP.Error}"/>
+                </StackPanel>
+
+                <Button Grid.Column="3" Content="Сохранить" Command="{Binding SaveProfilesCommand}"
+                        Margin="12,0,0,0" FontWeight="SemiBold"/>
+            </Grid>
+        </Border>
+
+        <!-- Profile geometry & view options -->
+        <Border x:Name="PlacementOptions" Grid.Row="2" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="10"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <WrapPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox Content="Автоблокировка 3D-видов"
+                              IsChecked="{Binding AutoLock3DViews}"
+                              VerticalAlignment="Center" Margin="0,0,16,0"/>
+                    <CheckBox Content="Включать элементы из связей"
+                              IsChecked="{Binding IncludeLinkedElements}"
+                              VerticalAlignment="Center" Margin="0,0,16,0"/>
+                    <TextBlock Text="Уже маркированные:" Margin="0,0,6,0"/>
+                    <ComboBox SelectedIndex="{Binding SkipTaggedMode, Mode=TwoWay}" Width="245"
+                              ToolTip="Проверяются марки на обрабатываемом виде до запуска">
+                        <ComboBoxItem Content="Не пропускать"/>
+                        <ComboBoxItem Content="Пропускать с тем же семейством"/>
+                        <ComboBoxItem Content="Пропускать с любой маркой"/>
+                    </ComboBox>
+                </WrapPanel>
+
+                <WrapPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Угол выноски (°):" Margin="0,0,6,0"/>
+                    <TextBox Text="{Binding LeaderAngleDegrees}" Width="55" Margin="0,0,14,0"/>
+
+                    <TextBlock Text="Длина выноски L (мм):" Margin="0,0,6,0"/>
+                    <TextBox Text="{Binding LeaderLengthSheetMm}" Width="55" Margin="0,0,14,0"/>
+
+                    <TextBlock Text="Локоть (мм)" Margin="0,0,6,0"/>
+                    <TextBox x:Name="ProfileElbow" Text="{Binding SelectedProfile.Geometry.ElbowLengthSheetMm, ValidatesOnExceptions=True}" Width="50" Margin="0,0,14,0"
+                             ToolTip="Горизонтальный участок от края полки до перегиба, в мм на листе"/>
+
+                    <TextBlock Text="Буфер коллизий (мм):" Margin="0,0,6,0"/>
+                    <TextBox Text="{Binding CollisionBufferSheetMm}" Width="50" Margin="0,0,14,0"/>
+
+                    <TextBlock Text="Шаг удлинения ΔL (мм):" Margin="0,0,6,0"/>
+                    <TextBox Text="{Binding ExtensionStepSheetMm}" Width="50" Margin="0,0,14,0"/>
+
+                    <TextBlock Text="Макс. итераций N:" Margin="0,0,6,0"/>
+                    <TextBox Text="{Binding MaxExtensionIterations}" Width="45" Margin="0,0,14,0"/>
+
+                    <TextBlock Text="Шаг колонки узла Δ (мм):" Margin="0,0,6,0"/>
+                    <TextBox Text="{Binding SectionVerticalStepSheetMm}" Width="50" Margin="0,0,14,0"/>
+
+                    <TextBlock Text="Цвет коллизий:" Margin="0,0,6,0"/>
+                    <TextBox Text="{Binding CollisionColorHex}" Width="75" ToolTip="HEX RGB, например #FF4040"/>
+                    <Button Content="Снять красный цвет" Command="{Binding ClearHighlightCommand}" Margin="10,0,0,0" Padding="10,2"
+                            ToolTip="Снять красный цвет линий (#FF4040) у всех марок активного вида. Другие переопределения сохраняются."/>
+                </WrapPanel>
+            </Grid>
+        </Border>
+
+        <!-- Main split: Rules list on left, Rule editor on right -->
+        <Grid Grid.Row="4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="2*" MinWidth="380"/>
+                <ColumnDefinition Width="10"/>
+                <ColumnDefinition Width="3*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Rules DataGrid -->
+            <Border Grid.Column="0" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="10">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="8"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0">
+                        <TextBlock Text="Правила" FontWeight="SemiBold" FontSize="13"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button Content="+ Добавить" Command="{Binding AddRuleCommand}" Margin="0,0,6,0" BorderBrush="{DynamicResource BP.Border}"/>
+                            <Button Content="Копия" Command="{Binding DuplicateRuleCommand}" Margin="0,0,6,0" BorderBrush="{DynamicResource BP.Border}"/>
+                            <Button Content="Удалить" Command="{Binding DeleteRuleCommand}" BorderBrush="{DynamicResource BP.Border}" Foreground="{DynamicResource BP.Error}"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <DataGrid x:Name="RuleGrid" Grid.Row="2" CanUserDeleteRows="False"
+                              ItemsSource="{Binding Rules}"
+                              SelectedItem="{Binding SelectedRule}"
+                              AutoGenerateColumns="False"
+                              CanUserAddRows="False"
+                              GridLinesVisibility="Horizontal"
+                              HeadersVisibility="Column"
+                              RowHeight="28"
+                              SelectionMode="Single">
+                        <DataGrid.Columns>
+                            <DataGridCheckBoxColumn Header="Вкл" Binding="{Binding IsEnabled, UpdateSourceTrigger=PropertyChanged}" Width="48"/>
+                            <DataGridTextColumn Header="Приор." Binding="{Binding Priority}" Width="65"/>
+                            <DataGridTextColumn Header="Название" Binding="{Binding Name}" Width="*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+
+            <!-- Selected Rule Inspector -->
+            <Border Grid.Column="2" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="RuleInspector" DataContext="{Binding SelectedRule}" Margin="0,0,6,0">
+                        <TextBlock Text="Параметры выбранного правила" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,10"/>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Название:"/>
+                            <TextBox Grid.Column="1" Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Категория:"/>
+                            <ComboBox Grid.Column="1"
+                                      IsEditable="True"
+                                      ItemsSource="{x:Static vm:MainViewModel.StandardCategories}"
+                                      Text="{Binding Category, UpdateSourceTrigger=PropertyChanged}"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Мультикатегории (CSV):"/>
+                            <TextBox Grid.Column="1" Text="{Binding MultiCategoriesText}" ToolTip="Заполняется, если выбрано MultiCategory"/>
+                        </Grid>
+
+                        <Separator Margin="0,6"/>
+                        <WrapPanel Margin="0,2,0,8">
+                            <TextBlock Text="Локоть (мм)" Margin="0,0,8,0"/>
+                            <TextBox x:Name="RuleElbow" Text="{Binding ElbowLengthSheetMm, TargetNullValue='', ValidatesOnExceptions=True}" Width="52" Margin="0,0,8,0"
+                                     ToolTip="Миллиметры на листе. Оставьте пустым для значения из профиля"/>
+                            <TextBlock Text="Пусто — из профиля" Foreground="{DynamicResource BP.Muted}" Margin="0,0,16,0"/>
+                        </WrapPanel>
+                        <CheckBox Content="Объединять несколько элементов в одну марку с выносками" IsChecked="{Binding CombineTags}"
+                                  ToolTip="Объединяются близкие элементы с одинаковым ключом. Параметр и радиус задаются ниже в разделе «Группировка»." Margin="0,0,0,8"/>
+                        <TextBlock Text="Семейство и типоразмеры марки" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Семейство марки:"/>
+                            <ComboBox Grid.Column="1"
+                                      IsEditable="True"
+                                      IsTextSearchEnabled="False" ItemsSource="{Binding DataContext.AvailableTagFamilies, RelativeSource={RelativeSource AncestorType=Window}}"
+                                      Text="{Binding TagFamilyName, UpdateSourceTrigger=PropertyChanged}"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Тип марки:"/>
+                            <ComboBox Grid.Column="1" IsEditable="True" IsTextSearchEnabled="False" ItemsSource="{Binding AvailableTypes}" Text="{Binding TagTypeName, UpdateSourceTrigger=PropertyChanged}"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Направленные (Л / П):"/>
+                            <ComboBox Grid.Column="1" IsEditable="True" IsTextSearchEnabled="False" ItemsSource="{Binding AvailableTypes}" Text="{Binding TagTypeLeft, UpdateSourceTrigger=PropertyChanged}" ToolTip="SymbolLeft (типоразмер для выноса влево)"/>
+                            <ComboBox Grid.Column="3" IsEditable="True" IsTextSearchEnabled="False" ItemsSource="{Binding AvailableTypes}" Text="{Binding TagTypeRight, UpdateSourceTrigger=PropertyChanged}" ToolTip="SymbolRight (типоразмер для выноса вправо)"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <CheckBox Grid.Column="0" Content="С выноской и полкой" IsChecked="{Binding HasLeader}" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.LeaderEndModes}" SelectedItem="{Binding LeaderEndCondition}" ToolTip="Конец выноски (Attached / Free)"/>
+                            <ComboBox Grid.Column="3" ItemsSource="{x:Static vm:MainViewModel.OrientationModes}" SelectedItem="{Binding LeaderlessOrientation}" ToolTip="Ориентация без полки (в контуре)"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Автоподбор полки:"/>
+                            <ComboBox Grid.Column="1" SelectedIndex="{Binding ShelfModeIndex, Mode=TwoWay}" MinWidth="100"
+                                      ToolTip="Точный тип не заменяется другим типоразмером при расчёте полки">
+                                <ComboBoxItem Content="Точный тип"/>
+                                <ComboBoxItem Content="По типоразмеру"/>
+                                <ComboBoxItem Content="По параметру"/>
+                            </ComboBox>
+                            <TextBox Grid.Column="3" Text="{Binding ShelfLengthParameterName}" ToolTip="Имя параметра длины полки (по умолчанию Длина полки)"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Параметры текста полки:"/>
+                            <TextBox Grid.Column="1" Text="{Binding TextPreviewParametersText}" ToolTip="Например: Имя системы, Размер"/>
+                        </Grid>
+
+                        <Separator Margin="0,6"/>
+                        <TextBlock Text="Фильтрация и защита от «?»" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Обязат. параметры (:э / :т):"/>
+                            <TextBox Grid.Column="1" Text="{Binding RequiredParametersText}" ToolTip="Пример: Имя системы:э, ADSK_Марка:т, Размер"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Фильтр семейства / типа:"/>
+                            <TextBox Grid.Column="1" Text="{Binding FamilyNamePattern}" ToolTip="Подстрока или Regex имени семейства"/>
+                            <TextBox Grid.Column="3" Text="{Binding TypeNamePattern}" ToolTip="Подстрока или Regex имени типа"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Система / Мин. длина (мм):"/>
+                            <TextBox Grid.Column="1" Text="{Binding SystemNamePattern}" ToolTip="Фильтр по имени системы (напр. ^(К|K))"/>
+                            <TextBox Grid.Column="3" Text="{Binding MinSegmentLengthMm}" ToolTip="Минимальная длина линейного участка (мм)"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Участки / Выноска (мм):"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.SegmentOrientations}" SelectedItem="{Binding SegmentOrientation}" ToolTip="VerticalOnly — только вертикальные стояки"/>
+                            <TextBox Grid.Column="3" Text="{Binding LeaderLengthSheetMm, TargetNullValue=''}" ToolTip="Переопределение длины выноски (мм на листе), пусто = из профиля"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Вложенные семейства:"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.NestedModes}" SelectedItem="{Binding NestedMode}"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Стены / Полы:"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.WallKinds}" SelectedItem="{Binding WallKind}"/>
+                            <ComboBox Grid.Column="3" ItemsSource="{x:Static vm:MainViewModel.FloorFunctions}" SelectedItem="{Binding FloorFunction}"/>
+                        </Grid>
+
+                        <Separator Margin="0,6"/>
+                        <TextBlock Text="Группировка и множественные выноски" FontWeight="SemiBold" Margin="0,0,0,6"/>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Режим группировки:"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.DeduplicationModes}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding DeduplicationMode}"/>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="160"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="8"/>
+                                <ColumnDefinition Width="80"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Ключ / радиус (мм)"/>
+                            <TextBox Grid.Column="1" Text="{Binding GroupingParameterName}" ToolTip="Параметр ключа группировки (напр. ADSK_Марка)"/>
+                            <TextBox Grid.Column="3" Text="{Binding MultiLeaderRadiusMm}" ToolTip="Радиус объединения в миллиметрах модели"/>
+                        </Grid>
+
+                        <CheckBox Content="Группировать только в пределах одного помещения"
+                                  IsChecked="{Binding ScopeDeduplicationByRoom}"
+                                  Margin="160,2,0,0"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- Footer execution buttons -->
+        <Border Grid.Row="6" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding TargetLabel}" ToolTip="{Binding TargetLabel}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" MaxHeight="52" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" Foreground="{DynamicResource BP.Muted}" TextWrapping="Wrap"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Закрыть"
+                            Width="100"
+                            Height="34"
+                            Margin="0,0,10,0"
+                            Click="CloseClick"
+                            BorderBrush="{DynamicResource BP.Border}"/>
+                    <Button Content="{Binding SelectedViewsButtonText}"
+                            Height="34"
+                            Padding="14,0"
+                            Margin="0,0,10,0"
+                            Command="{Binding RunSelectedViewsCommand}"
+                            FontWeight="SemiBold"/>
+                    <Button x:Name="RunActive" Content="На активном виде"
+                            Height="34"
+                            Padding="16,0"
+                            Command="{Binding RunActiveViewCommand}"
+                            FontWeight="SemiBold"/>
+                    <Button x:Name="UpdateButton" Content="Обновить" Height="34" Padding="16,0"
+                            Margin="10,0,0,0" FontWeight="SemiBold" Command="{Binding UpdateCommand}"
+                            ToolTip="Пересчитать изменённые правила последней расстановки этого профиля в текущем окне"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

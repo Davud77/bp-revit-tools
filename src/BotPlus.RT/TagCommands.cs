@@ -164,6 +164,7 @@ internal static class TagOperations
                 }
                 else tag=target as IndependentTag??throw new InvalidOperationException("Выбранный элемент не является маркой.");
                 Apply(doc,view,style,tag);
+                if (style.Leader) Tags.RevitApi.LeaderGeometry.Normalize(doc, view, tag);
                 if(transaction.Commit()!=TransactionStatus.Committed)throw new InvalidOperationException("Revit отклонил изменение марки.");
                 applied++;if(copy)existing.Add(RefKey(new Reference(target)));
             }

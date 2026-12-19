@@ -172,6 +172,7 @@ internal sealed class InsulationDefaults
         System.Text.RegularExpressions.Regex.Replace(system, @"(?<=[0-9])(?:\.[0-9]+)+$", "");
 
     internal const string Cold = "ADSK_Водопровод_В1";
+    internal const string ReturnWater = "ADSK_Водопровод_Т4";
     internal const string Hot = "ADSK_Водопровод_Т3";
     const string Prefix = "ADSK_Трубки теплоизоляционные";
     public string BulkType { get; set; } = "ADSK_Гофра защитная красная";
@@ -261,10 +262,23 @@ internal sealed class InsulationDefaults
         return data;
     }
 
+    // Inherit live defaults only. Project rules and explicit Т4 overrides remain independent.
+    internal static IEnumerable<string> Profiles(string system)
+    {
+        string profile = ProfileSystem(system);
+        yield return profile;
+        if (profile.Equals(ReturnWater, StringComparison.OrdinalIgnoreCase)) yield return Hot;
+    }
+
     internal InsulationRule? Find(string system, string name)
     {
         string key = Key(name);
-        return Values.Rules.FirstOrDefault(r => string.Equals(r.System, system, StringComparison.OrdinalIgnoreCase) && Key(r.Name) == key);
+        foreach (var profile in Profiles(system))
+        {
+            var match = Values.Rules.FirstOrDefault(r => string.Equals(r.System, profile, StringComparison.OrdinalIgnoreCase) && Key(r.Name) == key);
+            if (match != null) return match;
+        }
+        return null;
     }
 
     internal static string Key(string name) => string.Concat(name.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c)))

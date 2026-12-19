@@ -25,6 +25,44 @@ internal sealed class ViewTabStrip : IDisposable
     readonly Dictionary<(DependencyObject Owner,DependencyProperty Property),object> originals = [];
     TabInfo[] items = [];
     internal IReadOnlyList<TabInfo> Items => items;
+    internal const double TabHeight=30;
+    readonly Dictionary<LayoutDocument,(string Name,string Tip)> owners=[];
+    readonly Dictionary<string,int> fallbackSlots=new(StringComparer.OrdinalIgnoreCase);
+    IReadOnlyList<TabDocument> documents=[];
+
+    static string DocumentKey(string name)
+    {
+        name=name.Trim().TrimEnd('*').TrimEnd();
+        if(name.EndsWith(".rvt",StringComparison.OrdinalIgnoreCase) ||
+           name.EndsWith(".rfa",StringComparison.OrdinalIgnoreCase))name=name[..^4];
+        return name;
+    }
+
+    // Only compare complete names. A project name may itself contain a spaced dash.
+    static (TabDocument? Document,string Name,string ViewText) ParseTip(string tip,IReadOnlyList<TabDocument> docs)
+    {
+        string name=tip,rest=tip;
+        TabDocument? match=null;
+        foreach(System.Text.RegularExpressions.Match separator in
+            System.Text.RegularExpressions.Regex.Matches(tip,@"\s+[-–—]\s+|$"))
+        {
+            var prefix=tip[..separator.Index].Trim();
+            var key=DocumentKey(prefix);
+            var candidate=docs.FirstOrDefault(d=>d.Name.Equals(prefix,StringComparison.OrdinalIgnoreCase))
+                ?? docs.FirstOrDefault(d=>DocumentKey(d.Name).Equals(key,StringComparison.OrdinalIgnoreCase));
+            if(candidate==null && separator.Index!=tip.Length && name==tip)
+            {
+                name=prefix;
+                rest=tip[(separator.Index+separator.Length)..];
+            }
+            if(candidate==null)continue;
+            match=candidate;
+            name=candidate.Name;
+            rest=tip[(separator.Index+separator.Length)..];
+        }
+        return (match,name,rest);
+    }
+    bool pending;
     double width;
     bool disposed;
     bool updating;
@@ -41,6 +79,7 @@ internal sealed class ViewTabStrip : IDisposable
         panel.AddHandler(UIElement.PreviewMouseRightButtonUpEvent,new MouseButtonEventHandler(RightClick),true);
         panel.PreviewMouseMove+=Moving;
         parent.SizeChanged+=SizeChanged;
+        if(panel.TemplatedParent is ItemsControl host)host.ItemContainerGenerator.ItemsChanged+=ContainersChanged;
     }
 
     internal static IEnumerable<T> Find<T>(DependencyObject root) where T:DependencyObject
@@ -58,8 +97,66 @@ internal sealed class ViewTabStrip : IDisposable
         owner.SetCurrentValue(property,value);
     }
 
+    // WPF can invalidate SetCurrentValue during a hover/selection trigger or
+    // a resource refresh. Keep native bindings intact and repair only the
+    // properties that changed, without remeasuring or moving any tabs.
+    readonly List<(DependencyObject Owner,System.ComponentModel.DependencyPropertyDescriptor Descriptor,EventHandler Handler)> listeners=[];
+    readonly Dictionary<(DependencyObject Owner,DependencyProperty Property),object> dirty=[];
+    readonly Dictionary<TabItem,Border?> targets=[];
+    bool repairPending,repairing;
+
+    void Tint(DependencyObject owner,DependencyProperty property,object value)
+    {
+        // Local values take precedence over template triggers. Keep existing
+        // expressions (including dynamic resources) attached to their source.
+        if(owner.ReadLocalValue(property)==DependencyProperty.UnsetValue)
+        {
+            originals.TryAdd((owner,property),DependencyProperty.UnsetValue);
+            owner.SetValue(property,value);
+        }
+        else Set(owner,property,value);
+        var descriptor=System.ComponentModel.DependencyPropertyDescriptor.FromProperty(property,owner.GetType());
+        if(descriptor==null)return;
+        void Invalidated(object? sender,EventArgs args)
+        {
+            if(disposed || repairing || Equals(owner.GetValue(property),value))return;
+            dirty[(owner,property)]=value;
+            if(repairPending)return;
+            repairPending=true;
+            panel.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render,new Action(Repair));
+        }
+        descriptor.AddValueChanged(owner,Invalidated);
+        listeners.Add((owner,descriptor,Invalidated));
+    }
+
+    void Repair()
+    {
+        repairPending=false;
+        if(disposed || dirty.Count==0)return;
+        repairing=true;
+        try
+        {
+            foreach(var (key,value) in dirty)
+                if(!Equals(key.Owner.GetValue(key.Property),value))
+                    key.Owner.SetCurrentValue(key.Property,value);
+        }
+        catch(Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+        finally { dirty.Clear(); repairing=false; }
+    }
+
+    static Border? Surface(TabItem tab)
+    {
+        tab.ApplyTemplate();
+        return Find<Border>(tab).FirstOrDefault(b=>b.TemplatedParent==tab);
+    }
+
     void Restore()
     {
+        foreach(var listener in listeners)
+            listener.Descriptor.RemoveValueChanged(listener.Owner,listener.Handler);
+        listeners.Clear();
+        dirty.Clear();
+        targets.Clear();
         foreach(var (key,value) in originals.Reverse())
         {
             if (System.Windows.Data.BindingOperations.IsDataBound(key.Owner,key.Property))
@@ -75,6 +172,7 @@ internal sealed class ViewTabStrip : IDisposable
     internal void Update(IReadOnlyList<TabDocument> docs, bool force=false)
     {
         if (disposed || updating || parent.ActualWidth < 30) return;
+        documents=docs;
         var next = new List<TabInfo>();
         foreach (var tab in panel.Children.OfType<TabItem>())
         {
@@ -86,28 +184,61 @@ internal sealed class ViewTabStrip : IDisposable
                 ToolTip toolTip => Caption(toolTip.Content),
                 _ => null
             };
-            string tip = Caption(model.ToolTip) ?? Caption(tab.ToolTip) ??
-                Caption(Find<LayoutDocumentTabItem>(tab).FirstOrDefault()?.ToolTip) ?? model.Title ?? "";
-            var doc = docs.Where(d => tip.StartsWith(d.Name, StringComparison.OrdinalIgnoreCase))
-                .MaxBy(d=>d.Name.Length);
-            var parts=tip.Split(" - ",2);
-            doc ??= docs.Count==1 ? docs[0] : next.Find(i=>i.Document.Name==parts[0])?.Document
-                ?? new TabDocument(parts[0],false,next.Select(i=>i.Document.Name).Distinct().Count());
-            var rest = tip.StartsWith(doc.Name,StringComparison.OrdinalIgnoreCase) ? tip[doc.Name.Length..].TrimStart(' ','-','–','—') : tip;
+            // AvalonDock may temporarily remove the tooltip while rebuilding a container.
+            string tip = (Caption(model.ToolTip) ?? Caption(tab.ToolTip) ??
+                Caption(Find<LayoutDocumentTabItem>(tab).FirstOrDefault()?.ToolTip) ?? "").Trim();
+            var (doc,name,rest)=ParseTip(tip,docs);
+            if(owners.TryGetValue(model,out var known) && doc?.Name!=known.Name &&
+                docs.FirstOrDefault(d=>d.Name==known.Name) is { } owner)
+            {
+                // A view cannot change projects while its document is still open.
+                doc=owner;
+                tip=known.Tip;
+                rest=ParseTip(tip,docs).ViewText;
+            }
+            if(doc!=null)owners[model]=(doc.Name,tip);
+            else
+            {
+                if(tip.Length==0)tip=model.Title ?? "";
+                if(docs.Count==1)doc=docs[0];
+                else
+                {
+                    if(name.Length==0)name=tip;
+                    if(!fallbackSlots.TryGetValue(name,out int slot))
+                    {
+                        slot=0;
+                        while(docs.Any(d=>!d.Family && d.Slot==slot) || fallbackSlots.ContainsValue(slot))slot++;
+                        fallbackSlots[name]=slot;
+                    }
+                    doc=new TabDocument(name,false,slot);
+                }
+            }
             var kind=rest.Split(':',2)[0].Trim();
             next.Add(new(tab, model, tip, doc, Normalize(kind)));
         }
-        if (next.Count==0) { if(items.Length>0)Restore(); items=[]; return; }
+        foreach(var key in fallbackSlots.Keys.Where(k=>!next.Any(t=>k.Equals(t.Document.Name,StringComparison.OrdinalIgnoreCase))).ToArray())
+            fallbackSlots.Remove(key);
+        var live=next.Select(i=>i.Model).ToHashSet();
+        foreach(var model in owners.Keys.Where(m=>!live.Contains(m)).ToArray())owners.Remove(model);
+        if (next.Count==0) { if(items.Length>0)Restore(); Watch([]); return; }
         var ordered = options.Sort ? next.OrderBy(t=>t.Tip,StringComparer.CurrentCultureIgnoreCase).ToArray() : next.ToArray();
-        if(options.Wrap && options.Group) ordered=ordered.GroupBy(t=>t.Document.Name).SelectMany(g=>g).ToArray();
+        if(options.Wrap && options.Group)
+        {
+            // Moving the selected tab to the front must not reorder project rows.
+            var groups=ordered.GroupBy(t=>t.Document.Name);
+            var order=docs.Select(d=>d.Name).ToList();
+            if(!options.Sort)groups=groups.OrderBy(g=>order.Contains(g.Key) ? order.IndexOf(g.Key) : int.MaxValue);
+            ordered=groups.SelectMany(g=>g).ToArray();
+        }
         var current = ordered.FirstOrDefault(i=>i.Active)?.Tab;
         if (!force && Math.Abs(width-parent.ActualWidth)<1 && active==current && items.SequenceEqual(ordered) && nativeOrder.SequenceEqual(next.Select(i=>i.Tab))
-            && titles.SequenceEqual(ordered.Select(t=>t.Model.Title))) return;
+            && titles.SequenceEqual(ordered.Select(t=>t.Model.Title))
+            && targets.All(t=>ReferenceEquals(t.Value,Surface(t.Key)))) return;
         updating=true;
         try
         {
             Restore();
-            items=ordered;
+            Watch(ordered);
             nativeOrder=next.Select(i=>i.Tab).ToArray();
             active=current;
             titles=ordered.Select(t=>t.Model.Title).ToArray();
@@ -119,8 +250,12 @@ internal sealed class ViewTabStrip : IDisposable
                     int from=pane.Children.IndexOf(ordered[i].Model);
                     if(from>=0 && from!=i)pane.MoveChild(from,i);
                 }
-            if(options.Colorize)
-                foreach(var item in items) Paint(item);
+            if(options.Wrap || options.Colorize)
+                foreach(var item in items)
+                {
+                    Set(item.Tab,FrameworkElement.HeightProperty,TabHeight);
+                    if(options.Colorize)Paint(item);
+                }
             if(options.Wrap) Arrange();
         }
         finally { updating=false; }
@@ -146,23 +281,34 @@ internal sealed class ViewTabStrip : IDisposable
         var tab=item.Tab;
         bool selected=item.Active;
         var text=TabPaint.Brush(color.Text);
-        Set(tab,Control.ForegroundProperty,text);
-        Set(tab,UIElement.OpacityProperty,selected ? 1d : p.Opacity/100d);
-        if(selected && p.Enlarge)Set(tab,FrameworkElement.MinHeightProperty,30d);
-        var border=Find<Border>(tab).FirstOrDefault(b=>b.TemplatedParent==tab);
+        Tint(tab,Control.ForegroundProperty,text);
+        Tint(tab,UIElement.OpacityProperty,selected ? 1d : p.Opacity/100d);
+        var template=System.ComponentModel.DependencyPropertyDescriptor.FromProperty(Control.TemplateProperty,tab.GetType());
+        if(template!=null)
+        {
+            void Rebuilt(object? sender,EventArgs e)=>Schedule();
+            template.AddValueChanged(tab,Rebuilt);
+            listeners.Add((tab,template,Rebuilt));
+        }
+        var border=targets[tab]=Surface(tab);
         if(border!=null)
         {
-            if(p.Zone==0)Set(border,Border.BackgroundProperty,TabPaint.Brush(color.Fill));
-            Set(border,Border.BorderBrushProperty,p.Line(color,selected));
-            Set(border,Border.BorderThicknessProperty,p.Edge(selected));
+            if(p.Zone==0)
+            {
+                var fill=TabPaint.Brush(color.Fill);
+                Tint(tab,Control.BackgroundProperty,fill);
+                Tint(border,Border.BackgroundProperty,fill);
+            }
+            Tint(border,Border.BorderBrushProperty,p.Line(color,selected));
+            Tint(border,Border.BorderThicknessProperty,p.Edge(selected));
         }
         else
         {
-            if(p.Zone==0)Set(tab,Control.BackgroundProperty,TabPaint.Brush(color.Fill));
-            Set(tab,Control.BorderBrushProperty,p.Line(color,selected));
-            Set(tab,Control.BorderThicknessProperty,p.Edge(selected));
+            if(p.Zone==0)Tint(tab,Control.BackgroundProperty,TabPaint.Brush(color.Fill));
+            Tint(tab,Control.BorderBrushProperty,p.Line(color,selected));
+            Tint(tab,Control.BorderThicknessProperty,p.Edge(selected));
         }
-        foreach(var label in Find<TextBlock>(tab))Set(label,TextBlock.ForegroundProperty,text);
+        foreach(var label in Find<TextBlock>(tab))Tint(label,TextBlock.ForegroundProperty,text);
     }
 
     void Arrange()
@@ -209,9 +355,47 @@ internal sealed class ViewTabStrip : IDisposable
         }
     }
 
+    void Watch(TabInfo[] updated)
+    {
+        foreach(var item in items)
+        {
+            item.Model.PropertyChanged-=Changed;
+            item.Tab.Loaded-=TabLoaded;
+        }
+        items=updated;
+        foreach(var item in items)
+        {
+            item.Model.PropertyChanged+=Changed;
+            item.Tab.Loaded+=TabLoaded;
+        }
+    }
+
+    void TabLoaded(object sender,RoutedEventArgs e)=>Schedule();
+
+    void ContainersChanged(object sender,System.Windows.Controls.Primitives.ItemsChangedEventArgs e)=>Schedule();
+
+    void Changed(object? sender,System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if(e.PropertyName is "IsSelected" or "IsActive" or "Title" or "ToolTip")Schedule();
+    }
+
+    // Coalesce selection and tooltip changes before the next WPF frame.
+    void Schedule()
+    {
+        if(disposed || pending || updating)return;
+        pending=true;
+        panel.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render,new Action(()=>
+        {
+            pending=false;
+            if(disposed || !panel.IsLoaded)return;
+            try { Update(documents); }
+            catch(Exception error) { System.Diagnostics.Trace.WriteLine(error); }
+        }));
+    }
+
     void SizeChanged(object sender,SizeChangedEventArgs e)
     {
-        if(e.WidthChanged && !updating)width=0;
+        if(e.WidthChanged && !updating) { width=0; Schedule(); }
     }
 
     void Moving(object sender,MouseEventArgs e)
@@ -233,9 +417,11 @@ internal sealed class ViewTabStrip : IDisposable
     {
         if(disposed)return;
         disposed=true;
+        Watch([]);
         panel.RemoveHandler(UIElement.PreviewMouseRightButtonUpEvent,new MouseButtonEventHandler(RightClick));
         panel.PreviewMouseMove-=Moving;
         parent.SizeChanged-=SizeChanged;
+        if(panel.TemplatedParent is ItemsControl host)host.ItemContainerGenerator.ItemsChanged-=ContainersChanged;
         parent.Children.Remove(labels);
         Restore();
     }

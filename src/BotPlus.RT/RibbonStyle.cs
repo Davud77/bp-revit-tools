@@ -72,6 +72,20 @@ internal static class RibbonStyle
                 d.DrawRoundedRectangle(paper,outline,new Rect(2,2,28,28),4,4);
                 Shape("M7,6 H25 V11 H22 V9 H13 L20,16 L13,23 H22 V21 H25 V26 H7 V23 L15,16 L7,9 Z",blue);
             }
+            else if (name == "BotPlusSheetStamp")
+            {
+                Shape("M2,6 H30 V26 H2 Z",paper);
+                Shape("M2,15 H30 M2,20 H30 M13,6 V26 M7,15 V26 M22,15 V26 M26,15 V20",null,new Pen(blue,1.35));
+                Shape("M16,10 H26",null,new Pen(green,2));
+            }
+            else if (name is "BotPlusSheetManager" or "BotPlusSheetExport")
+            {
+                Shape("M2,7 H22 V29 H2 Z",paper);
+                Shape("M6,3 H26 V25 H6 Z",paper);
+                if (name == "BotPlusSheetExport") Arrow();
+                else Shape("M9,12 H23 M9,17 H23 M14,8 V22",null,new Pen(blue,1.6));
+                Shape("M9,8 H23",null,new Pen(blue,2));
+            }
             else if(name.StartsWith("OVMep")&&MepIcons.Draw(d,name)){}
             else if(name.StartsWith("BotPlusOpenView")||name.StartsWith("BotPlusViewRange")){MepIcons.Draw(d,name);}
             else if(name.Contains("Crossings")){d.DrawRoundedRectangle(paper,outline,new Rect(12,3,8,26),1,1);d.DrawRectangle(null,new Pen(blue,3.4),new Rect(2,12,28,8));d.DrawEllipse(Brushes.White,new Pen(green,2),new Point(16,16),4,4);}
@@ -95,7 +109,9 @@ internal static class RibbonStyle
             else if(name.Contains("Tags"))
             {
                 Shape("M3,7 L18,7 L25,14 L18,21 L3,21 Z",paper);d.DrawEllipse(blue,null,new Point(18,14),2,2);Line(6,11,13,11);Line(6,16,12,16);
-                if(name.Contains("Copy")){Shape("M11,24 L19,24 L19,20 L28,26 L19,31 L19,28 L11,28 Z",green);}
+                if(name.Contains("Auto")) Shape("M25,19 L25,31 M19,25 L31,25",null,new Pen(green,2.5));
+                else if(name.Contains("Normalize")) Shape("M3,30 L10,25 L29,25 M29,21 L29,29",null,new Pen(green,2));
+                else if(name.Contains("Copy")){Shape("M11,24 L19,24 L19,20 L28,26 L19,31 L19,28 L11,28 Z",green);}
                 else{Line(28,4,28,28);Shape("M18,25 L25,25 M22,22 L25,25 L22,28",null,new Pen(green,2));}
             }
             else if(name.Contains("ScheduleNumbering")){d.DrawRectangle(paper,outline,new Rect(3,4,26,24));Line(10,4,10,28);Line(3,12,29,12);Line(3,20,29,20);Line(5,8,8,8);Line(5,16,8,16);Line(5,24,8,24);Line(13,8,25,8);Line(13,16,25,16);Line(13,24,25,24);}

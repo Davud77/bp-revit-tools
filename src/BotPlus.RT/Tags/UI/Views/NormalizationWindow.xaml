@@ -1,0 +1,49 @@
+<Window x:ClassModifier="internal" x:Class="BotPlus.RT.Tags.UI.Views.NormalizationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="BotPlus RT · Нормализация марок" Width="480" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="NoResize">
+    <StackPanel Margin="18">
+        <TextBlock Text="Что сделать с выносками" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12"/>
+        <Border Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}"
+                BorderThickness="1" CornerRadius="5" Padding="12">
+            <StackPanel>
+                <CheckBox x:Name="FitShelf" IsChecked="True" FontWeight="SemiBold"
+                          Content="Поправить длину полок под текст"/>
+                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource BP.Muted}" Margin="22,6,0,0"
+                           Text="К ширине самой длинной строки добавится 1 мм. Длина полки округлится вверх до ближайших 5 мм. Если нужного типоразмера нет, он будет создан в том же семействе."/>
+            </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}"
+                BorderThickness="1" CornerRadius="5" Padding="12" Margin="0,8,0,0">
+            <StackPanel>
+                <CheckBox x:Name="FixElbows" IsChecked="True" FontWeight="SemiBold"
+                          Content="Выровнять перегибы выносок по горизонтали"/>
+                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource BP.Muted}" Margin="22,6,0,0"
+                           Text="Если линия выходит из середины полки, перегиб переносится на 1 мм за ближайший к элементу край. Горизонтальные участки длиннее 2 мм сокращаются до 2 мм на листе. Прямые выноски сохраняются."/>
+            </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}"
+                BorderThickness="1" CornerRadius="5" Padding="12" Margin="0,8,0,0">
+            <StackPanel>
+                <CheckBox x:Name="Compact" IsChecked="False" FontWeight="SemiBold"
+                          Content="Сократить выноски и устранить пересечения"/>
+                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource BP.Muted}" Margin="22,6,0,0"
+                           Text="Переместить подписи ближе к элементам, начиная с 5 мм на листе. Точки привязки сохраняются. Если свободного места нет, марка останется на месте. Для одиночных свободных выносок с перегибом."/>
+            </StackPanel>
+        </Border>
+        <TextBlock Text="Где обработать марки" FontWeight="SemiBold" Margin="0,16,0,6"/>
+        <ComboBox x:Name="Scope" MinHeight="28" TextSearch.TextPath="Label">
+            <ComboBox.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"/>
+                </DataTemplate>
+            </ComboBox.ItemTemplate>
+        </ComboBox>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+            <Button Content="Отмена" IsCancel="True" MinWidth="94" Height="30" Margin="0,0,8,0"/>
+            <Button x:Name="RunButton" Content="Выполнить" IsDefault="True" MinWidth="112" Height="30"
+                    Click="RunClick" FontWeight="SemiBold"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

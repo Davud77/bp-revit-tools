@@ -252,6 +252,8 @@ internal static class Program
             var reloaded = InsulationDefaults.Read([], profilePath);
             Check(reloaded.Values.Rules.Count == 76 && reloaded.Find(InsulationDefaults.Hot, editor.Rows[0].Name)?.ThicknessMm == 11,
                 "Edited T3 persists across system changes without duplicate rules");
+            const string t4 = InsulationDefaults.ReturnWater;
+            Check(reloaded.Find(t4 + ".1", editor.Rows[0].Name)?.ThicknessMm == 11, "Т4.1 inherits edited Т3");
             editor.Close();
             reloaded.Values.Rules.RemoveAll(r => r.System != "");
             reloaded.Save(profilePath);
@@ -259,6 +261,19 @@ internal static class Program
             Check(upgraded.Values.Rules.Count(r => r.System == InsulationDefaults.Cold) == 34
                 && upgraded.Values.Rules.Count(r => r.System == InsulationDefaults.Hot) == 30
                 && upgraded.Values.Get("", editor.Rows[0].Name)?.ThicknessMm == 7.5, "Upgrade preserves old defaults");
+            foreach (var rule in upgraded.Values.Rules.Where(r => r.System == InsulationDefaults.Hot))
+                Check(upgraded.Find(t4, rule.Name) == rule && upgraded.Find(t4 + ".1", rule.Name) == rule
+                    && upgraded.Find(t4 + "1", rule.Name) == null, "All Т3 defaults apply to Т4 and Т4.1 only");
+            var circulation = new InsulationWindow(new CirculationModel(), new(), [t4, t4 + ".1"], defaultsPath: profilePath);
+            circulation.ApplyDefaults();
+            Check(circulation.Rows.Count == 4 && circulation.Accept(), "Apply four circulation rows");
+            foreach (var row in circulation.Rows)
+            {
+                var (mm, code) = row.Name.EndsWith("15") ? ("9", "(9-22)") : row.Name.EndsWith("20") ? ("9", "(9-28)") : ("13", "(13-35)");
+                Check(row.Thickness == mm && row.InsulationName.EndsWith(code)
+                    && circulation.Result!.Get(row.SystemName, row.Name)?.NameTemplate == row.InsulationName, "Circulation thickness and product");
+            }
+            circulation.Close();
             foreach (var selected in new[] { new[] { "" }, new[] { InsulationDefaults.Cold, InsulationDefaults.Hot } })
             {
                 var manager = new InsulationWindow(new WaterModel(), new(), selected, defaultsPath: profilePath);
@@ -276,8 +291,15 @@ internal static class Program
                     foreach (var key in new[] { "ADSK_Водопровод_В2", "ADSK_Водопровод_Т4", "ADSK_Водопровод_В11" })
                     {
                         profiles.SelectSystem(key);
-                        Check(profiles.Selected.Single() == key && profiles.Rows.Count == 1, "Project systems appear in settings");
+                        Check(profiles.Selected.Single() == key && profiles.Rows.Count == (key == t4 ? 30 : 1), "Project systems appear in settings");
                     }
+                    profiles.SelectSystem(t4);
+                    var own = profiles.Rows.First();
+                    own.Thickness = "17";
+                    Check(profiles.Accept(), "Save Т4 override");
+                    var custom = InsulationDefaults.Read([], profilePath);
+                    Check(custom.Find(t4 + ".1", own.Name)?.ThicknessMm == 17 && custom.Find(InsulationDefaults.Hot, own.Name)?.ThicknessMm == 9,
+                        "Т4 custom values do not change Т3");
                     profiles.Close();
                     manager.Rows.Single().Thickness = "12";
                     manager.SelectSystem(InsulationDefaults.Cold);
@@ -509,6 +531,17 @@ internal static class Program
         app.Shutdown();
         Console.WriteLine("PASS updater window: scopes by type mark, ignore mark hidden, name/quantity examples, built-in parameters, BIM2B buttons, system names preview, pipe insulation window, light/dark layout");
     }
+}
+
+internal sealed class CirculationModel : IInsulationModel
+{
+    const string T4 = InsulationDefaults.ReturnWater;
+    public IReadOnlyList<string> Systems() => [T4, T4 + ".1"];
+    public IReadOnlyList<string> InsulationTypes() => ["ADSK_Трубки теплоизоляционные А"];
+    public IReadOnlyList<PipeGroup> Pipes(IReadOnlyCollection<string> systems) =>
+        Systems().Where(s => systems.Contains("") || systems.Contains(s))
+            .SelectMany(s => new[] { 15, s == T4 ? 25 : 20 })
+            .Select(d => new PipeGroup($"Труба стальная водогазопроводная оцинкованная DN {d}", 1, d.ToString(), 1)).ToList();
 }
 
 internal sealed class WaterModel : IInsulationModel

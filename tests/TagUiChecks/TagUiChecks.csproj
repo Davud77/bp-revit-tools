@@ -12,5 +12,8 @@
     <Compile Include="../../src/BotPlus.RT/SelectionFilters.cs" Link="SelectionFilters.cs" />
     <Compile Include="../../src/BotPlus.RT/TagCopyOptions.cs" Link="TagCopyOptions.cs" />
     <Compile Include="../../src/Shared/BotPlusUi.cs" Link="BotPlusUi.cs" />
+    <Compile Include="../../src/BotPlus.RT/Tags/Core/**/*.cs" />
+    <Compile Include="../../src/BotPlus.RT/Tags/UI/**/*.cs" />
+    <Page Include="../../src/BotPlus.RT/Tags/UI/Views/*.xaml" Link="Views/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

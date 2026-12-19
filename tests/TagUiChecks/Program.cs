@@ -10,6 +10,7 @@ internal static class Program
     static void Main()
     {
         var app=new System.Windows.Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
+        TagWindowChecks.Run();
         var owner=new UIFramework.MainWindow{ShowActivated=false,ShowInTaskbar=false,Left=100,Top=100,Width=650,Height=200};
         owner.Show();owner.UpdateLayout();
         var ui=new Autodesk.Revit.UI.UIApplication{MainWindowHandle=new WindowInteropHelper(owner).Handle};

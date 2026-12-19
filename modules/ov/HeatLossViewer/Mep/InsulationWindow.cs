@@ -315,14 +315,16 @@ internal sealed class InsulationWindow : Window
     sealed class DefaultModel(IInsulationModel project, InsulationSettings values) : IInsulationModel
     {
         public IReadOnlyList<string> Systems() => project.Systems().Select(InsulationDefaults.ProfileSystem)
-            .Concat(values.Rules.Select(r => r.System)).Where(s => s.Length > 0)
+            .Append(InsulationDefaults.ReturnWater).Concat(values.Rules.Select(r => r.System)).Where(s => s.Length > 0)
             .Distinct(StringComparer.CurrentCultureIgnoreCase).Order(StringComparer.CurrentCultureIgnoreCase).ToList();
         public IReadOnlyList<string> InsulationTypes() => project.InsulationTypes();
         public IReadOnlyList<PipeGroup> Pipes(IReadOnlyCollection<string> systems)
         {
             var members = systems.Contains("") ? systems : project.Systems()
                 .Where(s => systems.Contains(InsulationDefaults.ProfileSystem(s), StringComparer.CurrentCultureIgnoreCase)).ToList();
-            return values.Rules.Where(r => systems.Contains(r.System)).Select(r => new PipeGroup(r.Name, 0, "", 0))
+            return systems.SelectMany(InsulationDefaults.Profiles)
+                .SelectMany(profile => values.Rules.Where(r => profile.Equals(r.System, StringComparison.OrdinalIgnoreCase)))
+                .Select(r => new PipeGroup(r.Name, 0, "", 0))
                 .Concat(members.Count == 0 ? [] : project.Pipes(members))
                 .DistinctBy(g => InsulationDefaults.Key(g.Name)).ToList();
         }
@@ -347,7 +349,7 @@ internal sealed class InsulationWindow : Window
         var types = model.InsulationTypes();
         foreach (var row in targets)
         {
-            var rule = defaults.Find(InsulationDefaults.ProfileSystem(row.SystemKey), row.Name) ?? defaults.Find("", row.Name);
+            var rule = defaults.Find(row.SystemKey, row.Name) ?? defaults.Find("", row.Name);
             if (rule == null) continue;
             if (rule.InsulationType != null && !types.Contains(rule.InsulationType)) { missing++; continue; }
             settings.Put(row.SystemKey, row.Name, rule.InsulationType, rule.ThicknessMm, rule.NameTemplate);
@@ -486,13 +488,15 @@ internal sealed class InsulationWindow : Window
         caption.Text = current.Count == 0 ? "Отметьте одну или несколько систем слева."
             : current[0].Length == 0 ? "Все трубы проекта"
             : current.Count == 1 ? "Трубы системы " + current[0] : $"Трубы систем ({current.Count}): " + string.Join(", ", current);
-        if (editingDefaults) caption.Text = "Значения по умолчанию для труб по ADSK_Наименованию";
+        if (editingDefaults) caption.Text = current.Contains(InsulationDefaults.ReturnWater, StringComparer.OrdinalIgnoreCase)
+            ? "Т4 использует значения Т3, кроме строк с собственными настройками."
+            : "Значения по умолчанию для труб по ADSK_Наименованию";
         if (current.Count == 0) return;
         var systems = !editingDefaults && current.Contains("") ? model.Systems() : current;
         foreach (var system in systems)
         foreach (var g in model.Pipes([system]))
         {
-            var first = editingDefaults ? settings.Get(system, g.Name) : settings.Resolve(system, g.Name);
+            var first = editingDefaults ? defaults.Find(system, g.Name) : settings.Resolve(system, g.Name);
             var row = new InsulationRow
             {
                 SystemKey = system,

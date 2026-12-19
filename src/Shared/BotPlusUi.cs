@@ -23,7 +23,7 @@ internal static class BotPlusSettings
 {
     internal const string Follow = "follow", Light = "light", Dark = "dark";
     /// <summary>Модули, которыми можно управлять в настройках плагина.</summary>
-    internal static readonly string[] Panels = ["MCP", "Ac2Revit", "ОВ", "Отверстия", "ЭОМ", "Марки", "Спецификации", "Виды", "Копирование", "Горячие клавиши"];
+    internal static readonly string[] Panels = ["MCP", "Ac2Revit", "ОВ", "Отверстия", "ЭОМ", "Марки", "Спецификации", "Виды", "Листы", "Копирование", "Горячие клавиши"];
     internal static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BotPlus RT", "settings.json");
 
     internal static string ThemeMode { get; private set; } = Follow;
@@ -308,11 +308,21 @@ internal static class BotPlusTheme
               <Path HorizontalAlignment="Right" Margin="0,0,8,0" VerticalAlignment="Center" Data="M0,0 L4,4 L8,0" Stroke="{DynamicResource BP.Text}" StrokeThickness="1.4"/></Border>
             <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bb" Property="BorderBrush" Value="{DynamicResource BP.Accent}"/></Trigger></ControlTemplate.Triggers>
           </ControlTemplate></ToggleButton.Template></ToggleButton>
-        <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="8,3,24,3" IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+        <ContentPresenter x:Name="SelectionLabel" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" Margin="8,3,24,3" IsHitTestVisible="False" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+        <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Style="{x:Null}" Background="Transparent"
+                 Foreground="{TemplateBinding Foreground}" BorderThickness="0" Margin="6,1,24,1"
+                 VerticalContentAlignment="Center" IsReadOnly="{TemplateBinding IsReadOnly}"/>
         <Popup IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" Focusable="False" AllowsTransparency="True" PopupAnimation="None">
           <Border MinWidth="{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}" MaxHeight="300" Background="{DynamicResource BP.Input}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1">
             <ScrollViewer><ItemsPresenter/></ScrollViewer></Border></Popup>
-      </Grid></ControlTemplate></Setter.Value></Setter>
+      </Grid>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsEditable" Value="True">
+          <Setter TargetName="SelectionLabel" Property="Visibility" Value="Collapsed"/>
+          <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+        </Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="DataGrid">
     <Setter Property="Background" Value="{DynamicResource BP.Input}"/><Setter Property="Foreground" Value="{DynamicResource BP.Text}"/>

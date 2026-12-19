@@ -84,7 +84,6 @@ internal sealed class TabPalette
     public int OtherBorder { get; set; }
     public string ActiveLine { get; set; } = "#009DE0";
     public string OtherLine { get; set; } = "#747F89";
-    public bool Enlarge { get; set; } = true;
     public int Opacity { get; set; } = 60;
     internal TabScheme Scheme => Schemes[Index];
 
@@ -99,7 +98,7 @@ internal sealed class TabPalette
 
     internal TabPaint? Resolve(int slot, string doc, string kind)
     {
-        if (!ByName && !ByKind) return Scheme.Colors.ElementAtOrDefault(slot);
+        if (!ByName && !ByKind) return Scheme.Colors[Math.Max(0,slot) % Scheme.Colors.Count];
         return Scheme.Colors.FirstOrDefault(c =>
             (!ByName || c.Match.Trim().Length > 0 && doc.Contains(c.Match.Trim(), StringComparison.OrdinalIgnoreCase)) &&
             (!ByKind || c.Kind.Length > 0 && c.Kind.Equals(kind, StringComparison.OrdinalIgnoreCase)));

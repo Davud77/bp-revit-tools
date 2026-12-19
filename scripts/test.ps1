@@ -30,8 +30,10 @@ Step 'MEP updater rules and system tools geometry' $root { dotnet run --project 
 Step 'Engineering updater startup lifecycle' $root { dotnet run --project tests\EngineeringStartupChecks\EngineeringStartupChecks.csproj -c Release }
 Step 'MEP updater window' $root { dotnet run --project tests\UpdaterUiChecks\UpdaterUiChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/Апдейтер') }
 Step 'Schedule numbering policy' $root { dotnet run --project tests\ScheduleNumberingChecks\ScheduleNumberingChecks.csproj -c Release }
+Step 'Sheet windows' $root { dotnet run --project tests\SheetChecks\SheetChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/Листы') }
 Step 'Schedule numbering window' $root { dotnet run --project tests\ScheduleUiChecks\ScheduleUiChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/ScheduleNumbering') }
 Step 'View range policy and window' $root { dotnet run --project tests\ViewRangeChecks\ViewRangeChecks.csproj -c Release -- (Join-Path $root 'Выходные данные/Проверки/Виды') }
+Step 'Tag layout and normalization' $root { dotnet test tests\TagLayoutChecks\TagLayoutChecks.csproj -c Release }
 Step 'Tag options strip' $root { dotnet run --project tests\TagUiChecks\TagUiChecks.csproj -c Release }
 Step 'View tabs' $root { dotnet run --project tests\ViewTabChecks\ViewTabChecks.csproj -c Release }
 Step 'GitHub update checks' $root { dotnet run --project tests\UpdateChecks\UpdateChecks.csproj -c Release }

@@ -52,9 +52,26 @@ class Program
             if(panel.ActualHeight<120 || strip.Items[5].Document.Name!="Корпус 0")throw new Exception("Document rows");
             window.Width=410;window.UpdateLayout();
             Check();
-            pane.Children[9].IsActive=true;window.UpdateLayout();
+            var selected=pane.Children[9];
+            selected.IsActive=true;
+            void Flush()=>window.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.Background);
+            Flush();
+            if(strip.Items.Any(i=>Math.Abs(i.Tab.Opacity-(i.Active ? 1 : (i.Document.Family ? options.Families : options.Projects).Opacity/100d))>.001))
+                throw new Exception("Selection color did not refresh before idle");
+            var tip=selected.ToolTip;
+            selected.ToolTip=null;
+            Flush();
+            if(strip.Items.Single(t=>t.Model==selected).Document!=docs[1])throw new Exception("Lost document");
+            selected.ToolTip="Корпус 0 - План: Этаж 9";
+            Flush();
+            if(strip.Items.Single(t=>t.Model==selected).Document!=docs[1])throw new Exception("Stale tooltip changed owner");
+            selected.ToolTip=tip;
+            pane.MoveChild(9,0);
             Check();
-            if(strip.Items.Single(t=>t.Model.IsActive).Tab.MinHeight<30)throw new Exception("Active tab");
+            if(strip.Items[0].Document!=docs[0])throw new Exception("Rows swapped");
+            pane.MoveChild(0,9);
+            Check();
+            if(strip.Items.Any(i=>i.Tab.ActualHeight!=ViewTabStrip.TabHeight))throw new Exception("Unequal heights");
             options.Sort=true;
             strip.Update(docs,true);
             Check();
@@ -70,6 +87,80 @@ class Program
         }
         window.UpdateLayout();
         if(!double.IsNaN(panel.Width)||!double.IsNaN(panel.Height)||panel.ActualHeight>32)throw new Exception("Native row was not restored");
+        using(var prefix=new ViewTabStrip(panel,new ViewTabOptions {Wrap=true,Group=true},(_,_)=>{}))
+        {
+            prefix.Update([new TabDocument("Корпус",false,0),docs[1]]);
+            if(prefix.Items.Any(i=>i.Document.Name=="Корпус"))throw new Exception("Partial name matched");
+        }
+        var colors=new ViewTabOptions {Colorize=true,Sort=true,Group=true,Wrap=true};
+        var original=pane.Children.Select(m=>m.ToolTip).ToArray();
+        for(int i=0;i<pane.Children.Count;i++)
+            pane.Children[i].ToolTip=i%2==0 ? "Корпус 0.rvt* — Лист: 6 - Общие данные" : "Корпус 1.rfa - 3D View: {3D}";
+        using(var painted=new ViewTabStrip(panel,colors,(_,_)=>{}))
+        {
+            painted.Update(docs);
+            window.UpdateLayout();
+            void VerifyFill(TabInfo item,TabPalette palette)
+            {
+                var border=ViewTabStrip.Find<Border>(item.Tab).First(b=>b.TemplatedParent==item.Tab);
+                var expected=palette.Scheme.Colors[0].Fill;
+                if(border.Background is not SolidColorBrush brush || brush.Color!=(Color)ColorConverter.ConvertFromString(expected))
+                    throw new Exception($"Missing fill {expected} for {item.Tip}, slot {item.Document.Slot}");
+            }
+            foreach(var item in painted.Items)VerifyFill(item,item.Tip.Contains(".rfa") ? colors.Families : colors.Projects);
+            if(painted.Items.Any(i=>i.Kind is not ("Лист" or "3D вид")))throw new Exception("View kind after extension");
+            Snapshot(manager,"colors");
+            void Frame()=>window.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.Background);
+            var active=painted.Items.Single(i=>i.Active);
+            var target=ViewTabStrip.Find<Border>(active.Tab).First(b=>b.TemplatedParent==active.Tab);
+            for(int i=0;i<20;i++)
+            {
+                target.Background=i%2==0 ? Brushes.Gray : Brushes.Transparent;
+                Frame();
+                VerifyFill(active,active.Document.Family ? colors.Families : colors.Projects);
+            }
+            foreach(var item in painted.Items)
+            {
+                item.Tab.Background=Brushes.Gray;
+                ViewTabStrip.Find<Border>(item.Tab).First(b=>b.TemplatedParent==item.Tab).Background=Brushes.Gray;
+            }
+            Frame();
+            foreach(var item in painted.Items)VerifyFill(item,item.Document.Family ? colors.Families : colors.Projects);
+            Snapshot(manager,"after-reset");
+            var previousTemplate=active.Tab.Template;
+            var temporary=(ControlTemplate)System.Windows.Markup.XamlReader.Parse("""
+                <ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="TabItem">
+                    <Border Name="Surface" Background="DarkGray"><ContentPresenter ContentSource="Header"/></Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Tag" Value="Hover">
+                            <Setter TargetName="Surface" Property="Background" Value="Gray"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+                """);
+            active.Tab.Template=temporary;
+            Frame();
+            var palette=active.Document.Family ? colors.Families : colors.Projects;
+            VerifyFill(active,palette);
+            var oldTag=active.Tab.Tag;
+            active.Tab.Tag="Hover";
+            VerifyFill(active,palette);
+            active.Tab.Tag=oldTag;
+            VerifyFill(active,palette);
+            active.Tab.Template=previousTemplate;
+            Frame();
+            VerifyFill(active,palette);
+        }
+        foreach(var m in pane.Children)m.ToolTip="Неизвестный документ - Лист: 6 - Общие данные";
+        using(var fallback=new ViewTabStrip(panel,colors,(_,_)=>{}))
+        {
+            fallback.Update(docs);
+            if(fallback.Items.Any(i=>i.Document.Slot<0 || i.Document.Name!="Неизвестный документ"))
+                throw new Exception("Missing fallback palette slot");
+        }
+        for(int i=0;i<pane.Children.Count;i++)pane.Children[i].ToolTip=original[i];
+        if(colors.Projects.Resolve(colors.Projects.Scheme.Colors.Count,"X","")!=colors.Projects.Scheme.Colors[0])
+            throw new Exception("Palette overflow");
         window.Width=1500;
         window.UpdateLayout();
         using(var sort=new ViewTabStrip(panel,new ViewTabOptions{Sort=true,Wrap=false},(_,_)=>{}))

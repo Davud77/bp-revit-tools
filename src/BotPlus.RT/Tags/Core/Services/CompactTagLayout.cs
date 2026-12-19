@@ -1,0 +1,108 @@
+using BotPlus.RT.Tags.Core.Geometry;
+
+namespace BotPlus.RT.Tags.Core.Services;
+
+// All lengths are in the projected frame, including the scale conversion for one paper mm.
+internal sealed record CompactTag(long Id, long Host, Vec2 Tip, Vec2 Knee, Vec2 Head, Rect2D Box)
+{
+    internal Segment2D Leg => new(Tip, Knee);
+    internal Segment2D Shoulder => new(Knee, Head);
+    internal bool Hits(Segment2D line) =>
+        line.IntersectsRect(Box) || Leg.ConflictsWith(line) || Shoulder.ConflictsWith(line);
+
+    internal bool Overlaps(CompactTag other, double margin) =>
+        Box.Inflate(margin).Intersects(other.Box) || Hits(other.Leg) || Hits(other.Shoulder)
+        || Leg.IntersectsRect(other.Box) || Shoulder.IntersectsRect(other.Box);
+}
+
+internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<ObstacleRect> obstacles,
+    IReadOnlyList<ModelCurveObstacle> curves, IReadOnlyList<Segment2D> leaders)
+{
+    internal bool Blocked(CompactTag tag, IEnumerable<CompactTag> neighbors, CompactTag? prior = null)
+    {
+        if (crop is Rect2D bounds && (!bounds.ContainsRect(tag.Box) || !bounds.Contains(tag.Knee))) return true;
+        var padded = tag.Box.Inflate(0.6 * mm);
+        foreach (var other in neighbors)
+            if (tag.Id != other.Id && tag.Overlaps(other, 0.8 * mm)) return true;
+        foreach (var line in leaders)
+            if (tag.Hits(line)) return true;
+        foreach (var obstacle in obstacles)
+        {
+            if (padded.Intersects(obstacle.ScreenRect) || tag.Shoulder.IntersectsRect(obstacle.ScreenRect)) return true;
+            if (obstacle.ElementId != tag.Host && tag.Leg.IntersectsRect(obstacle.ScreenRect)) return true;
+        }
+        foreach (var curve in curves)
+        {
+            if (curve.Segment.IntersectsRect(padded.Inflate(curve.HalfWidthFeet)) ||
+                tag.Shoulder.ConflictsWith(curve.Segment)) return true;
+            if (curve.ElementId != tag.Host && tag.Leg.ConflictsWith(curve.Segment) &&
+                (prior == null || !prior.Leg.ConflictsWith(curve.Segment))) return true;
+        }
+        return false;
+    }
+
+    internal CompactTag? Find(CompactTag original, IEnumerable<CompactTag> neighbors)
+    {
+        var options = Candidates(original, Blocked(original, neighbors));
+        CompactTag? fallback = null;
+        foreach (var option in options)
+        {
+            if (!Blocked(option, neighbors)) return option;
+            // In a dense bundle the tip may already be behind another pipe. Never
+            // introduce a new crossing or cover a pipe with a label.
+            if (fallback == null && option.Leg.Length + 0.5 * mm < original.Leg.Length &&
+                !Blocked(option, neighbors, original)) fallback = option;
+        }
+        return fallback;
+    }
+
+    // Each tag may be sitting on the only clear path available to the other.
+    // Test both final positions together, excluding only their two old positions.
+    internal (CompactTag A, CompactTag B)? FindPair(CompactTag a, CompactTag b, IEnumerable<CompactTag> neighbors)
+    {
+        if (!a.Leg.ConflictsWith(b.Leg)) return null;
+        var rest = neighbors.Where(t => t.Id != a.Id && t.Id != b.Id).ToArray();
+        var left = Candidates(a, true).Where(t => !Blocked(t, rest)).Take(64).ToArray();
+        if (left.Length == 0) return null;
+        var right = Candidates(b, true).Where(t => !Blocked(t, rest)).Take(64).ToArray();
+        (CompactTag A, CompactTag B)? best = null;
+        var limit = double.PositiveInfinity;
+        foreach (var first in left)
+        foreach (var second in right)
+        {
+            var length = first.Leg.Length + second.Leg.Length;
+            if (length >= limit || first.Overlaps(second, 0.8 * mm)) continue;
+            best = (first, second);
+            limit = length;
+        }
+        return best;
+    }
+
+    private IEnumerable<CompactTag> Candidates(CompactTag original, bool blocked)
+    {
+        var oldLength = original.Leg.Length / mm;
+        if (!blocked && oldLength < 5.5) yield break;
+        var dx = original.Knee.X - original.Tip.X;
+        var dy = original.Knee.Y - original.Tip.Y;
+        var sx = original.Box.Center.X < original.Tip.X ? -1 : 1;
+        var sy = dy < 0 ? -1 : 1;
+        var current = Math.Atan2(Math.Abs(dy), Math.Abs(dx)) * 180 / Math.PI;
+        var angles = new[] { current, 45, 60, 30, 75, 15 }.Where(x => x >= 15 && x <= 75).Distinct().ToArray();
+        // Keep short, already clean tags intact. Allow a small detour only to escape a conflict.
+        var maxLength = blocked ? Math.Max(6, Math.Min(40, oldLength + 3)) : Math.Min(40, oldLength - 0.5);
+        var gap = Math.Clamp(Math.Max(original.Knee.X - original.Box.MaxX,
+            original.Box.MinX - original.Knee.X), mm, 2 * mm);
+        for (double length = 5; length <= maxLength + 1e-7; length += 1)
+        foreach (var side in new[] { sx, -sx })
+        foreach (var vertical in new[] { sy, -sy })
+        foreach (var degrees in angles)
+        {
+            var angle = degrees * Math.PI / 180;
+            var knee = original.Tip + new Vec2(side * Math.Cos(angle), vertical * Math.Sin(angle)) * (length * mm);
+            var edge = side > 0 ? original.Box.MinX : original.Box.MaxX;
+            var shift = new Vec2(knee.X + side * gap - edge, knee.Y - original.Head.Y);
+            var candidate = original with { Knee = knee, Head = original.Head + shift, Box = original.Box.Translate(shift) };
+            yield return candidate;
+        }
+    }
+}

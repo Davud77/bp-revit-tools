@@ -179,8 +179,7 @@ internal sealed class ViewTabSettings : DockPanel
         if (p.Zone==0)
             Add(body,Row(Label("Границы активной вкладки",210),Step(p.ActiveBorder,0,12,v=>p.ActiveBorder=v),ColorButton(p.ActiveLine,"Цвет границы",v=>p.ActiveLine=v)),
                 Row(Label("Границы неактивной вкладки",210),Step(p.OtherBorder,0,12,v=>p.OtherBorder=v),ColorButton(p.OtherLine,"Цвет границы",v=>p.OtherLine=v)));
-        Add(body,Check("Менять размер активной вкладки",p.Enlarge,b=>p.Enlarge=b),
-            Row(Label("Непрозрачность неактивных вкладок",247),Step(p.Opacity,0,100,v=>p.Opacity=v,5),Label("%")));
+        Add(body,Row(Label("Непрозрачность неактивных вкладок",247),Step(p.Opacity,0,100,v=>p.Opacity=v,5),Label("%")));
     }
 
     void Preview()
@@ -202,7 +201,7 @@ internal sealed class ViewTabSettings : DockPanel
             var label = Label(new[]{"01 — План","{3D}","Разрез 1"}[i],112);
             bool active=i==0;
             if (active) label.FontWeight=FontWeights.Bold;
-            var tab = new Border { Child=label, Margin=new Thickness(1,0,1,0),VerticalAlignment=VerticalAlignment.Bottom, Padding=new Thickness(6,3,6,3) };
+            var tab = new Border { Child=label, Height=ViewTabStrip.TabHeight, Margin=new Thickness(1,0,1,0),VerticalAlignment=VerticalAlignment.Bottom, Padding=new Thickness(6,3,6,3) };
             tab.SetResourceReference(Border.BackgroundProperty,"BP.Input");
             if(color!=null)
             {
@@ -211,7 +210,6 @@ internal sealed class ViewTabSettings : DockPanel
                 tab.BorderBrush=p.Line(color,active);
                 tab.BorderThickness=p.Edge(active);
                 if(!active)tab.Opacity=p.Opacity/100d;
-                else if(p.Enlarge)tab.Padding=new Thickness(6,6,6,6);
             }
             Add(line,tab);
         }
