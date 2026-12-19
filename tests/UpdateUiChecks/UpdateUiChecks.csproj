@@ -11,6 +11,8 @@
     <Compile Include="../../src/BotPlus.RT/SettingsWindow.cs" Link="SettingsWindow.cs" />
     <Compile Include="../../src/BotPlus.RT/ViewTabOptions.cs" Link="ViewTabOptions.cs" />
     <Compile Include="../../src/BotPlus.RT/ViewTabSettings.cs" Link="ViewTabSettings.cs" />
+    <Compile Include="../../src/BotPlus.RT/ViewTabStrip.cs" Link="ViewTabStrip.cs" />
+    <Reference Include="Xceed.Wpf.AvalonDock"><HintPath>C:\Program Files\Autodesk\Revit 2026\Xceed.Wpf.AvalonDock.dll</HintPath><Private>false</Private></Reference>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <Reference Include="RevitAPI"><HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
     <Reference Include="RevitAPIUI"><HintPath>C:\Program Files\Autodesk\Revit 2026\RevitAPIUI.dll</HintPath><Private>false</Private><ExternallyResolved>true</ExternallyResolved></Reference>
