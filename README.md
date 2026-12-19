@@ -15,31 +15,49 @@ BotPlus RT объединяет перенос моделей Archicad, рабо
 
 1. На Windows x64 с Revit 2026 закройте Revit и запустите `BotPlus.RT-<версия>-Setup.exe` из [Releases](https://github.com/Davud77/bp-revit-tools/releases).
 2. Откройте **BotPlus RT → Настройки → Модули**, выберите модули и перезапустите Revit. Введите часть названия в **Поиск команд** или выберите раздел на ленте.
-3. Для PLN откройте проект в Archicad с Tapir (в поставке Tapir 1.8.0 для Archicad 25–30). Для 3D в HTML нужен доступ к CDN Three.js.
+3. Для PLN откройте проект в Archicad с Tapir (в поставке Tapir 1.8.0 для Archicad 25–30). Для 3D нужен браузер с WebGL. Three.js встроен в HTML, поэтому просмотр работает без интернета.
 
-### Команды и ограничения
+### Что появилось после [релиза 2.2.8](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.2.8)
+
+На снимке показан раздел **Основная** в сборке 2.3.8. Следующие команды есть в разрабатываемой версии 2.3.x. В установщик 2.2.8 они ещё не входят.
+
+| Панель | Что можно сделать |
+| --- | --- |
+| Листы · Менеджер листов | Просматривать, создавать, дублировать, переименовывать и перенумеровывать листы. Проверять совпадения номеров перед записью. |
+| Листы · Штамп | Заполнять основную надпись по форме 3 на одном листе или сразу на группе. Указывать должности, фамилии и даты, проверять количество листов в комплекте. |
+| Листы · Экспорт листов | Выбрать листы, настроить порядок по коллекциям, разделам, основным надписям и номерам. Экспортировать в отдельные PDF или общий PDF, а также в DWG, DXF, DWF и DWFx. |
+| Марки · Авторасстановка | Задать правила в профиле и расставить марки на активном виде или на нескольких видах из диспетчера проекта. |
+| Марки · Нормализация | Подогнать длину полок под текст и выровнять перегибы выносок у выделенных марок или на выбранных видах. |
+
+### Команды и ограничения версии 2.2.8
 
 | Панель | Возможности |
 | --- | --- |
 | BotPlus | Поиск по названию и описанию запускает команды включённых модулей. Закрепляйте избранное, меняйте тему, открывайте чат поддержки и проверяйте обновления с контролем SHA-256. ВК и СС пока пусты. |
+| [Горячие клавиши](USAGE.md#горячие-клавиши) | Назначение сочетаний с русскими буквами командам Revit и BotPlus RT, включая контекстные. Поиск по имени, пути и сочетанию, проверка конфликтов, импорт и экспорт JSON и XML Revit. |
+| Выделение | При выборе нескольких элементов под лентой появляются фильтры по категориям, семействам, типам систем и размерам. Счётчики учитывают остальные фильтры. |
 | [MCP](modules/codex-mcp/CODE-MODE.md) | Подключение и восстановление связи с AI-клиентом. Чтение выделения, геометрии, параметров, помещений, материалов, семейств и документации. Локальные снимки проекта и помещений. |
 | [MCP API](modules/codex-mcp/server/src) | Планирование и применение изменений параметров, уровней, осей, стен, перекрытий, потолков, крыш, балок, помещений, экземпляров семейств и инженерных сетей. Виды, графика, аннотации, листы, ресурсы и удаление элементов. |
 | [Ac2Revit](modules/ac2revit/README.md) | Экспорт открытого PLN через Tapir. JSON передаёт параметры и геометрию, IFC сохраняет отдельный файл, JSON + IFC добавляет тела IFC. Можно запустить перенос целиком или собрать последний экспорт в новом либо текущем RVT. |
-| Ac2Revit · JSON | Выбор категорий с автоматическим включением основ и границ, Mesh → топотело, перенос цветов и штриховок. Проверка manifest.json и pipeline.json, импорт JSON, возобновление сеанса, папка обмена и отчёты по GUID. |
+| Ac2Revit · JSON | Запуск экспорта с рабочего стола до открытия Revit. Выбор комбинации слоёв Archicad или всех слоёв. Выбор категорий с автоматическим включением основ и границ, Mesh → топотело, перенос цветов и штриховок. Проверка manifest.json и pipeline.json, импорт JSON, возобновление сеанса, папка обмена и отчёты по GUID. |
 | [ИОС · MEP](docs/MEP-SYSTEMS.md) | Апдейтер формирует наименования и количества по правилам категории и типа с учётом запаса, единиц и округления. Пересчёт вручную или при создании и изменении элементов. |
 | ИОС · MEP | Соединение коннекторов и прямых участков, подключение диффузоров, разъединение и отключение веток. Выравнивание по оси, высоте и вертикали, параллельные трассы с шагом между осями или гранями. Поворот вокруг коннектора, по кривой и установка лотка на ребро. |
-| ИОС · MEP | Назначение типа и толщины изоляции существующим и новым трубам по системам. Нумерация стояков по плану или перенос номера одного сегмента на весь стояк. |
+| ИОС · MEP | Назначение типа и толщины изоляции существующим и новым трубам по системам. Настройка имён систем. Удаление изоляции по категории для труб, фитингов и арматуры с предварительным подсчётом. Нумерация стояков по плану или перенос номера одного сегмента на весь стояк. |
 | [Отверстия · Openings](docs/OPENINGS.md) | Поиск пересечений в проекте и связях с учётом изоляции, запаса, округления и объединения. Из выбранных проходов через прямые стены и горизонтальные перекрытия создаются задания. Коллизии между сетями выводятся отдельно. |
 | Отверстия · Openings | Ручные круглые и прямоугольные задания, копирование по уровням, объединение, шахты, 3D и цветовые статусы. Реестр RVT, история, согласование ИОС, АР и КР, обмен JSON или через связь. После согласования можно выполнить или снять вырезы. |
+| Семейства · База УГО | Поиск и фильтрация семейств проекта и библиотеки по разделам. Загрузка RFA и размещение типов на плане перетаскиванием. |
 | [Марки · Tags](docs/ANNOTATIONS.md) | Сопоставление типа, выноски и положения по эталону. Копирование марок на оборудование с пропуском повторов того же типа. |
-| [Спецификации · Schedules](docs/SCHEDULE-NUMBERING.md) | Нумерация всех или выбранных строк с заданного числа в текстовый или целочисленный параметр экземпляра. У сгруппированной строки общий номер. |
+| [Спецификации · Schedules](docs/SCHEDULE-NUMBERING.md) | Нумерация всех или выбранных строк с заданного числа в текстовый или целочисленный параметр экземпляра. У сгруппированной строки общий номер. Доступны сортировка и очистка параметра только в выделенных строках. |
+| Спецификации · Сумма параметров | Суммирование значений экземпляров и типов по выделению с пересчётом единиц, коэффициентом, округлением и копированием результата. |
 | [Виды · Views](docs/VIEWS.md) | Открытие видов из видовых экранов, разрезов, фасадов и выносок в отдельных вкладках. Настройка уровней и смещений четырёх плоскостей секущего диапазона с предпросмотром и отменой. |
-| [Копирование · Copy](src/BotPlus.RT/CopyCommands.cs) | «Копировать из связи» и «Копировать из проекта» пока только открывают окна. Элементы не переносятся. |
-| [ОВ · Heating](modules/ov/README.md) | Сведения о здании, климате, этажах и помещениях. Библиотека материалов и ограждений проекта и связей, включая полы по грунту, окна и двери. Расчёт теплопотерь Poteri. |
+| [Копирование · Copy](src/BotPlus.RT/CopyCommands.cs) | Перенос элементов из экземпляра связи или другого открытого проекта по категориям или по выбору. Для связей по умолчанию включён мониторинг. |
+| Виды · Вкладки | Группировка по документам, несколько рядов, сортировка и окраска по имени и типу вида. Из контекстного меню можно перейти к листу или открыть настройки видимости и графики. |
+| [ОВ · Heating](modules/ov/README.md) | Сведения о здании, климате, этажах и помещениях. Библиотека материалов и ограждений проекта и связей, включая полы по грунту, окна и двери. [Расчёт теплопотерь Poteri](modules/ov/docs/POTERI.md). **Этот раздел разработан при помощи [OOXGN-OOX](https://github.com/OOXGN-OOX).** |
+| ОВ · Тёплый пол | На плане этажа или инженерном плане выберите помещение или прямоугольную зону. Задайте тип трубы, диаметр, шаг, отступ и смещение по высоте. Команда создаёт редактируемый контур из труб и отводов. |
 | ОВ · 3D | Экспорт building.json и HTML. Просмотр по этажам, окраска по нагрузке, площади или объёму, карточки помещений, итоги и журнал. Печать в PDF и выгрузка расчёта JSON. |
 | ОВ · Radiators | Настройка температурного графика, нагрузок, правил размещения и собственного каталога. Ручное сопоставление строк PDF, предварительный подбор в 3D, сохранение в RVT и экспорт JSON/CSV. |
 | [ЭОМ · Electrical](docs/EOM.md) | Настройки норм, напряжений, падения напряжения, запаса кабеля и маркировки. База кабелей, защит, лотков, светильников и прототипов помещений с импортом из nanoCAD. |
-| ЭОМ · Lighting | База УГО с индексацией RFA, поиском и размещением. Расчёт по коэффициенту использования, групповая расстановка, точечный расчёт прямого света по IES Type C без отражений и теней. Карта, изолюксы, сетка на плане, PNG и CSV. |
+| ЭОМ · Lighting | Расчёт по коэффициенту использования для помещений проекта и архитектурных связей, сравнение светильников, расстановка сеткой, точечный расчёт прямого света по IES Type C без отражений и теней. Карта, изолюксы, сетка на плане, PNG и CSV. |
 | ЭОМ · Routing | Лотки, короба, гофра и трубы, обозначения проводок на плане. Менеджер щитов и подключение, дерево электротехнической модели, нагрузки и токи КЗ, подбор защит и сечений. |
 | ЭОМ · Checks | Индикаторы статуса, мастер проверок, однолинейная схема и кабельный журнал. В тестовой версии часть функций реализована частично. Кнопки ЭОМ «Спецификация» и «Отчёты» пока показывают описание. |
 
@@ -58,31 +76,49 @@ BotPlus RT brings Archicad transfer, MEP modeling, heating and electrical calcul
 
 1. On Windows x64 with Revit 2026, close Revit and run `BotPlus.RT-<version>-Setup.exe` from [Releases](https://github.com/Davud77/bp-revit-tools/releases).
 2. Open **BotPlus RT → Настройки → Модули** (Settings → Modules), select modules and restart Revit. Search by command name or pick a discipline on the ribbon.
-3. For PLN transfer, open the project in Archicad with Tapir. Setup includes Tapir 1.8.0 for Archicad 25–30. The HTML 3D viewer requires access to the Three.js CDN.
+3. For PLN transfer, open the project in Archicad with Tapir. Setup includes Tapir 1.8.0 for Archicad 25–30. The HTML viewer embeds Three.js and works offline in a WebGL browser.
 
-### Commands and limitations
+### Changes since [release 2.2.8](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.2.8)
+
+The screenshot shows the **Основная** (Main) section in build 2.3.8. The following commands are in development for 2.3.x and are unavailable in the 2.2.8 installer.
+
+| Panel | Features |
+| --- | --- |
+| Sheets · Sheet manager | Preview, create, duplicate, rename and renumber sheets. Check for duplicate numbers before applying changes. |
+| Sheets · Title blocks | Fill in Form 3 title blocks individually or in groups. Enter roles, names and dates and review the sheet count for a set. |
+| Sheets · Export | Order sheets by collection, discipline, title block and number. Export separate PDFs or a combined PDF, or choose DWG, DXF, DWF or DWFx. |
+| Tags · Automatic placement | Apply profile rules to the active view or multiple views selected in the Project Browser. |
+| Tags · Normalization | Fit leader shoulders to text and align leader elbows for selected tags or entire views. |
+
+### Commands and limitations in 2.2.8
 
 | Panel | Features |
 | --- | --- |
 | BotPlus | Search enabled commands by name or description, launch them, pin favorites, switch themes, open support chat and verify update downloads with SHA-256. The plumbing and low-current tabs are empty. |
+| [Keyboard shortcuts](USAGE.md#горячие-клавиши) | Assign Cyrillic shortcuts to Revit and BotPlus RT commands, including contextual commands. Search by name, path or shortcut, check conflicts and exchange JSON or Revit XML files. |
+| Selection | Filter multiple selected elements by category, family, system type and size below the ribbon. Counts reflect the other active filters. |
 | [MCP](modules/codex-mcp/CODE-MODE.md) | Connect or reconnect an AI client. Inspect selections, geometry, properties, rooms, material quantities, families and documentation. Store local project and room snapshots. |
 | [MCP API](modules/codex-mcp/server/src) | Preview and apply edits to parameters, levels, grids, walls, floors, ceilings, roofs, beams, rooms, family instances and MEP systems. Tools also cover views, graphics, annotations, sheets, resources and element deletion. |
 | [Ac2Revit](modules/ac2revit/README.md) | Export an open PLN through Tapir. JSON carries parameters and geometry, IFC produces a standalone file, and JSON + IFC adds IFC solids. Run the full transfer or build the latest export in a new or active RVT. |
-| Ac2Revit · JSON | Select categories with automatic host and boundary inclusion, convert meshes to toposolids and transfer colors and fills. Validate manifest.json or pipeline.json, import JSON, resume sessions and inspect exchange files and GUID logs. |
+| Ac2Revit · JSON | Start an export from the desktop panel before opening Revit. Choose an Archicad layer combination or all layers. Select categories with automatic host and boundary inclusion, convert meshes to toposolids and transfer colors and fills. Validate manifest.json or pipeline.json, import JSON, resume sessions and inspect exchange files and GUID logs. |
 | [ИОС · MEP](docs/MEP-SYSTEMS.md) | Build names and quantities from category and type rules with allowances, units and rounding. Recalculate on demand or when elements are created or edited. |
 | ИОС · MEP | Join connectors and straight runs, connect diffusers and disconnect fittings or branches. Align axes, elevations and vertical runs. Route parallel runs by centerline or face spacing. Rotate about a connector, follow a curve or turn a tray on edge. |
-| ИОС · MEP | Apply insulation types and thicknesses by system to existing and new pipes. Number risers in plan order or propagate a segment number throughout the riser. |
+| ИОС · MEP | Apply insulation types and thicknesses by system to existing and new pipes. Configure system names and review counts before removing insulation by category from pipes, fittings or accessories. Number risers in plan order or propagate a segment number throughout the riser. |
 | [Отверстия · Openings](docs/OPENINGS.md) | Find clashes in the host and links with insulation, clearance, rounding and merging rules. Create requests for selected penetrations through straight walls and horizontal slabs. Review clashes between services separately. |
 | Отверстия · Openings | Create round or rectangular requests manually, copy across levels, merge, group into shafts and inspect color-coded status in 3D. Track revisions and MEP, architectural and structural approvals in RVT. Exchange via JSON or links. Create or remove approved cuts. |
+| Families · Symbol library | Search project and library families, filter by discipline, load RFA files and drag types onto a plan to place them. |
 | [Марки · Tags](docs/ANNOTATIONS.md) | Match tag type, leader and relative position to a reference tag. Tag selected equipment while skipping existing tags of the same type. |
-| [Спецификации · Schedules](docs/SCHEDULE-NUMBERING.md) | Number all or selected rows from a chosen start value in a text or integer instance parameter. Grouped elements share the row number. |
+| [Спецификации · Schedules](docs/SCHEDULE-NUMBERING.md) | Number all or selected rows from a chosen start value in a text or integer instance parameter. Grouped elements share the row number. Sort rows or clear the parameter for selected rows only. |
+| Schedules · Parameter totals | Sum instance and type values across a selection, convert units, apply a factor, round and copy the result. |
 | [Виды · Views](docs/VIEWS.md) | Open views from viewports, sections, elevations and callouts in separate tabs. Preview, accept or cancel changes to levels and offsets for all four plan view range planes. |
-| [Копирование · Copy](src/BotPlus.RT/CopyCommands.cs) | Copy from link and Copy from project currently open empty dialogs. They do not transfer elements. |
-| [ОВ · Heating](modules/ov/README.md) | Set building, climate, floor and room conditions. Review materials and envelope types in the host and links, including ground floors, windows and doors. Calculate heat losses with Poteri. |
+| [Копирование · Copy](src/BotPlus.RT/CopyCommands.cs) | Copy elements by category or selection from a link instance or another open project. Monitoring is enabled by default for links. |
+| Views · Tabs | Group tabs by document, arrange multiple rows, sort and color by view name and type. Use the context menu to jump to sheets or open Visibility/Graphics. |
+| [ОВ · Heating](modules/ov/README.md) | Set building, climate, floor and room conditions. Review materials and envelope types in the host and links, including ground floors, windows and doors. [Calculate heat losses with Poteri](modules/ov/docs/POTERI.md). **This section was developed with help from [OOXGN-OOX](https://github.com/OOXGN-OOX).** |
+| ОВ · Underfloor heating | Select a room or rectangular area on a floor or engineering plan. Set pipe type, diameter, spacing, edge clearance and vertical offset to create an editable loop of pipes and elbows. |
 | ОВ · 3D | Export building.json and HTML. Isolate floors, color by load, area or volume, inspect room details, totals and logs, print to PDF and save calculation JSON. |
 | ОВ · Radiators | Set supply and return temperatures, loads, placement rules and custom products. Match PDF rows manually, preview radiator selection in 3D, save to RVT and export JSON or CSV. |
 | [ЭОМ · Electrical](docs/EOM.md) | Configure standards, voltages, voltage drop, cable allowance and labels. Manage cables, protective devices, trays, luminaires and room prototypes with nanoCAD prototype import. |
-| ЭОМ · Lighting | Index, search and place RFA symbols. Estimate fixture counts by utilization factor, place groups and calculate direct light from Type C IES files without reflections or shadows. Export maps, isolux lines and plan grids, PNG and CSV. |
+| ЭОМ · Lighting | Compare luminaires and estimate counts by utilization factor for rooms in the host and linked models, place fixtures on a grid and calculate direct light from Type C IES files without reflections or shadows. Export maps, isolux lines and plan grids, PNG and CSV. |
 | ЭОМ · Routing | Work with trays, trunking, flexible and rigid conduits and plan wiring symbols. Manage panels and connections, browse the electrical model tree, calculate loads and fault currents and select protection and cable sizes. |
 | ЭОМ · Checks | Review status indicators, run checks and produce a single-line diagram and cable log. Several electrical features are partial in this test version. Electrical Specification and Reports are placeholders. |
 
