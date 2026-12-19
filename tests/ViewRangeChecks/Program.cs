@@ -72,7 +72,8 @@ internal static class Program
             window.Show(); window.UpdateLayout();
             var combos = All<ComboBox>(window).ToList();
             Check(combos.Count == 4 && !combos[1].IsEnabled && combos[0].SelectedItem!.ToString() == "Уровень выше (АС «3-й этаж»)", "Four level lists, cut list locked");
-            var boxes = All<TextBox>(window).ToList();
+            // Ignore the hidden editable text box in each level selector.
+            var boxes = All<TextBox>(window).Where(box => box.IsVisible).ToList();
             Check(boxes.Select(b => b.Text).SequenceEqual(["-250", "1200", "0", "0"]), "Offsets shown");
             var sliders = All<Slider>(window).ToList();
             Check(sliders.Count == 4 && sliders[1].Value == 1200, "Sliders follow offsets");
