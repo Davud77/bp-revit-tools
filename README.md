@@ -1,5 +1,7 @@
 # BotPlus RT · Autodesk Revit 2026
 
+**[Скачать / Download BotPlus RT 2.3.20 · EXE](https://github.com/Davud77/bp-revit-tools/releases/download/v2.3.20/BotPlus.RT-2.3.20-Setup.exe)** · [SHA-256](https://github.com/Davud77/bp-revit-tools/releases/download/v2.3.20/SHA256SUMS.txt) · [Release notes](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.3.20)
+
 [Русский](#ru) · [English](#en) · [Скриншоты / Screenshots](#screens) · [LICENSE](LICENSE)
 
 ![Лента BotPlus RT в Revit / BotPlus RT ribbon](docs/assets/botplus-rt-ribbon.png)
@@ -17,7 +19,14 @@ BotPlus RT объединяет перенос моделей Archicad, рабо
 2. Откройте **BotPlus RT → Настройки → Модули**, выберите модули и перезапустите Revit. Введите часть названия в **Поиск команд** или выберите раздел на ленте.
 3. Для PLN откройте проект в Archicad с Tapir (в поставке Tapir 1.8.0 для Archicad 25–30). Для 3D нужен браузер с WebGL. Three.js встроен в HTML, поэтому просмотр работает без интернета.
 
-### Новое в [BotPlus RT 2.3.9](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.3.9)
+### Новое в [BotPlus RT 2.3.20](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.3.20)
+
+- **Виды → Менеджер видов** позволяет найти, открыть, переименовать и дублировать виды. В [фильтре систем](USAGE.md#фильтр-систем-на-планах-и-в-3d) можно восстановить скрытые сети и подогнать границы 3D-вида по выбранным системам.
+- **На листе** выделите несколько видовых экранов с Ctrl и запустите авторасстановку или нормализацию марок. Команда **Заголовок сверху** центрирует заголовок на 5 мм выше экрана.
+- **Плавающая панель** объединяет команды вида и ЭОМ. Кнопка **Свободный текст** размещает марку из активного проекта.
+- **Горячие клавиши** поддерживают последовательности с пробелом, например D → Пробел. Их можно сохранить в JSON или XML Revit.
+
+### Листы и марки
 
 Команды **Листы** и **Марки** находятся в разделе **Основная**. На снимке выше показана лента сборки 2.3.8.
 
@@ -80,7 +89,14 @@ BotPlus RT brings Archicad transfer, MEP modeling, heating and electrical calcul
 2. Open **BotPlus RT → Настройки → Модули** (Settings → Modules), select modules and restart Revit. Search by command name or pick a discipline on the ribbon.
 3. For PLN transfer, open the project in Archicad with Tapir. Setup includes Tapir 1.8.0 for Archicad 25–30. The HTML viewer embeds Three.js and works offline in a WebGL browser.
 
-### New in [BotPlus RT 2.3.9](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.3.9)
+### New in [BotPlus RT 2.3.20](https://github.com/Davud77/bp-revit-tools/releases/tag/v2.3.20)
+
+- **View Manager** lets you find, open, rename and duplicate views. Use the [system filter](USAGE.md#фильтр-систем-на-планах-и-в-3d) to restore hidden networks or fit a 3D section box to the selected systems.
+- **On sheets**, Ctrl-select multiple viewports to place or normalize tags across their views. **Title Above** centers the title 5 mm above the viewport.
+- **The floating toolbar** combines view and electrical tools. **Free Text** places a tag from the active project.
+- **Keyboard shortcuts** support sequences such as D → Space, including JSON and Revit XML exchange.
+
+### Sheets and tags
 
 Find **Sheets** and **Tags** in the **Основная** (Main) section. The screenshot above shows the ribbon in build 2.3.8.
 
