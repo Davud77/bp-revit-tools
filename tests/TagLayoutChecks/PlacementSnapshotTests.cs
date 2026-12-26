@@ -8,6 +8,28 @@ namespace BotPlus.RT.Tags.Tests;
 public class PlacementSnapshotTests
 {
     [Fact]
+    public void GeometryOverridesInvalidateOnlyTheEditedRule()
+    {
+        var profile = new TaggingProfile { Rules = [new(), new()] };
+        var rule = profile.Rules[1];
+        var plan = new PlacementSnapshot(profile, ViewCategoryKind.Plan);
+        void Change(Action edit)
+        {
+            edit();
+            var updated = new PlacementSnapshot(profile, ViewCategoryKind.Plan);
+            Assert.Equal(rule.Id, Assert.Single(updated.ChangesSince(plan)));
+            plan = updated;
+        }
+        Change(() => rule.CollisionBufferSheetMm = 3);
+        Change(() => rule.ExtensionStepSheetMm = 2);
+        Change(() => rule.MaxExtensionIterations = 9);
+        var section = new PlacementSnapshot(profile, ViewCategoryKind.SectionOrDetail);
+        rule.SectionVerticalStepSheetMm = 12;
+        Assert.Empty(new PlacementSnapshot(profile, ViewCategoryKind.Plan).ChangesSince(plan));
+        Assert.Equal(rule.Id, Assert.Single(new PlacementSnapshot(profile, ViewCategoryKind.SectionOrDetail).ChangesSince(section)));
+    }
+
+    [Fact]
     public void ElbowChangesRespectOverridesAndLeaderlessTags()
     {
         var p = new TaggingProfile { Rules = [new(), new() { ElbowLengthSheetMm = 4 }, new() { HasLeader = false }] };

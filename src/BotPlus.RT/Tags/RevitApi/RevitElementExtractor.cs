@@ -19,9 +19,9 @@ internal static class RevitElementExtractor
         Document doc,
         View view,
         ViewTagSnapshot snapshot,
-        TaggingProfile profile)
+        TaggingProfile profile, List<TaggingRule>? rules = null)
     {
-        var enabledRules = profile.Rules.Where(r => r.IsEnabled).ToList();
+        var enabledRules = rules ?? profile.Rules.Where(r => r.IsEnabled).ToList();
         if (enabledRules.Count == 0)
         {
             return new List<ExtractedRevitElement>();
@@ -127,7 +127,7 @@ internal static class RevitElementExtractor
                 linkInstance,
                 linkTransform,
                 paramNames,
-                snapshot);
+                planRange, snapshot);
 
             if (descriptor == null)
             {
@@ -195,6 +195,7 @@ internal static class RevitElementExtractor
         RevitLinkInstance? linkInstance,
         Transform linkTransform,
         IReadOnlyCollection<string> paramNames,
+        (double? BottomZ, double? TopZ) planRange,
         ViewTagSnapshot snapshot)
     {
         var frame = snapshot.Frame;
@@ -267,6 +268,23 @@ internal static class RevitElementExtractor
             var horizLen = Math.Sqrt((p1.X - p0.X) * (p1.X - p0.X) + (p1.Y - p0.Y) * (p1.Y - p0.Y));
             isVertical = Math.Abs(p1.Z - p0.Z) > Math.Max(1e-4, horizLen * 3.0);
 
+            var span = curve.Length;
+            var midpoint = linkTransform.OfPoint(curve.Evaluate(0.5, true));
+            if (snapshot.Section is { } section)
+            {
+                if (!section.Clip(RevitConverters.ToVec3(p0), RevitConverters.ToVec3(p1), out var first, out var last))
+                    return null;
+                if (curve is not Line && (!section.Contains(RevitConverters.ToVec3(midpoint)) ||
+                    !section.Contains(RevitConverters.ToVec3(p0)) || !section.Contains(RevitConverters.ToVec3(p1))))
+                    return null; // A clipped chord is not an anchor on a curved host.
+                if (curve is Line)
+                {
+                    p0 = RevitConverters.ToXyz(first);
+                    p1 = RevitConverters.ToXyz(last);
+                    span = first.DistanceTo(last);
+                    midpoint = (p0 + p1) * 0.5;
+                }
+            }
             modelStart = RevitConverters.ToVec3(p0);
             modelEnd = RevitConverters.ToVec3(p1);
             var s0 = frame.ProjectToScreen(modelStart.Value);
@@ -290,33 +308,36 @@ internal static class RevitElementExtractor
                     var midPt = p0 + (p1 - p0) * Math.Clamp(tMid, 0.0, 1.0);
                     modelAnchor = RevitConverters.ToVec3(midPt);
                     var clippedFraction = cs.DistanceTo(ce) / fullScreenLen;
-                    visibleLengthMm = UnitConvert.FeetToMm(curve.Length * Math.Clamp(clippedFraction, 0.0, 1.0));
+                    visibleLengthMm = UnitConvert.FeetToMm(span * Math.Clamp(clippedFraction, 0.0, 1.0));
                 }
                 else
                 {
-                    modelAnchor = RevitConverters.ToVec3(linkTransform.OfPoint(curve.Evaluate(0.5, true)));
-                    visibleLengthMm = UnitConvert.FeetToMm(curve.Length);
+                    modelAnchor = RevitConverters.ToVec3(midpoint);
+                    visibleLengthMm = UnitConvert.FeetToMm(span);
                 }
             }
             else
             {
                 screenStart = s0;
                 screenEnd = s1;
-                modelAnchor = RevitConverters.ToVec3(linkTransform.OfPoint(curve.Evaluate(0.5, true)));
+                modelAnchor = RevitConverters.ToVec3(midpoint);
                 screenAnchor = frame.ProjectToScreen(modelAnchor);
-                visibleLengthMm = UnitConvert.FeetToMm(curve.Length);
+                visibleLengthMm = UnitConvert.FeetToMm(span);
             }
         }
         else if (elem.Location is LocationPoint locPt)
         {
             var pt = linkTransform.OfPoint(locPt.Point);
             modelAnchor = RevitConverters.ToVec3(pt);
+            if (snapshot.Section != null && !snapshot.Section.Contains(modelAnchor)) return null;
             screenAnchor = frame.ProjectToScreen(modelAnchor);
         }
         else
         {
             screenAnchor = screenBox.Center;
-            modelAnchor = frame.UnprojectFromScreen(screenAnchor, 0.0);
+            modelAnchor = snapshot.Section == null || bbox == null ? frame.UnprojectFromScreen(screenAnchor, 0.0)
+                : RevitConverters.ToVec3(linkTransform.OfPoint((bbox.Transform ?? Transform.Identity).OfPoint((bbox.Min + bbox.Max) * 0.5)));
+            if (snapshot.Section != null && !snapshot.Section.Contains(modelAnchor)) return null;
         }
 
         // Read all referenced parameters from instance and type
@@ -349,6 +370,24 @@ internal static class RevitElementExtractor
                 paramDict["Сокращение для системы"] = (sysAbbr, sysAbbr);
             }
         }
+
+        // Use the storey visible on this plan, not the midpoint of a multi-storey pipe.
+        if (isVertical && elem is Autodesk.Revit.DB.Plumbing.Pipe &&
+            modelStart is Vec3 start && modelEnd is Vec3 finish &&
+            (planRange.BottomZ.HasValue || planRange.TopZ.HasValue))
+        {
+            var low = Math.Max(Math.Min(start.Z, finish.Z), planRange.BottomZ ?? double.NegativeInfinity);
+            var high = Math.Min(Math.Max(start.Z, finish.Z), planRange.TopZ ?? double.PositiveInfinity);
+            if (low <= high)
+            {
+                modelAnchor = start + (finish - start) * (((low + high) / 2 - start.Z) / (finish.Z - start.Z));
+                screenAnchor = frame.ProjectToScreen(modelAnchor);
+            }
+        }
+        if (isVertical && string.IsNullOrWhiteSpace(systemName) && paramDict.TryGetValue("Сокращение для системы", out var abbreviation))
+            systemName = abbreviation.InstanceValue ?? abbreviation.TypeValue ?? string.Empty;
+        if (isVertical && !string.IsNullOrWhiteSpace(systemName))
+            paramDict["Имя системы"] = (systemName, paramDict.GetValueOrDefault("Имя системы").TypeValue);
 
         // Existing tag families already tagging this element in view
         var linkIdVal = linkInstance?.Id.Value ?? 0L;
@@ -390,7 +429,8 @@ internal static class RevitElementExtractor
                         {
                             var mEnd = RevitConverters.ToVec3(lowestOpen.Pt);
                             var sEnd = frame.ProjectToScreen(mEnd);
-                            if (!snapshot.CropBoxScreen.HasValue || snapshot.CropBoxScreen.Value.Contains(sEnd))
+                            if ((snapshot.Section == null || snapshot.Section.Contains(mEnd)) &&
+                                (!snapshot.CropBoxScreen.HasValue || snapshot.CropBoxScreen.Value.Contains(sEnd)))
                             {
                                 hasUnconnectedLowerEnd = true;
                                 modelTerminalEnd = mEnd;

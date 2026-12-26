@@ -23,7 +23,7 @@ internal sealed class RouteTools : IDisposable
     readonly UIDocument ui;
     readonly ElementId viewId;
     readonly bool tray;
-    readonly Window palette;
+    readonly FloatingToolbar palette;
     readonly Button riser;
     IntPtr drawingFocus;
     bool requested;
@@ -44,18 +44,7 @@ internal sealed class RouteTools : IDisposable
         var selected = ui.Selection.GetElementIds().Select(doc.GetElement).FirstOrDefault(e => tray ? e is CableTray : e is Conduit);
         UseSegment(selected);
 
-        palette = new Window
-        {
-            Title = FloatingToolbar.Title,
-            WindowStyle = WindowStyle.None,
-            ResizeMode = ResizeMode.NoResize,
-            SizeToContent = SizeToContent.WidthAndHeight,
-            ShowInTaskbar = false,
-            ShowActivated = false
-        };
-        BotPlusTheme.Apply(palette);
         var owner = ui.Application.MainWindowHandle;
-        new WindowInteropHelper(palette).Owner = owner;
         riser = new Button
         {
             Content = new System.Windows.Shapes.Path
@@ -75,38 +64,19 @@ internal sealed class RouteTools : IDisposable
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         controls.Children.Add(riser);
         controls.Children.Add(mode);
-        palette.Content = FloatingToolbar.Layout(controls, () =>
+        using var view = ui.GetOpenUIViews().First(v => v.ViewId == viewId);
+        var bounds = view.GetWindowRectangle();
+        palette = new FloatingToolbar(owner, FloatingToolbar.Context.Command, controls, () =>
         {
-            palette.Close();
+            closed = true;
+            palette!.Suspend(true);
             ReturnDrawingFocus(owner);
-        });
-        palette.Closed += (_, _) => closed = true;
-        palette.SourceInitialized += (_, _) =>
-        {
-            var handle = new WindowInteropHelper(palette).Handle;
-            HwndSource.FromHwnd(handle)?.AddHook(RememberDrawingFocus);
-            AnchorPalette(palette, ui, viewId);
-        };
-        palette.Show();
+        }, bounds.Left, bounds.Top, RememberDrawingFocus);
         active = this;
     }
 
     internal static bool IsEmergency => SystemModeToggle.IsEmergency;
     internal static bool IsDrawing => active != null;
-
-    internal static void AnchorPalette(Window palette, UIDocument ui, ElementId viewId)
-    {
-        var handle = new WindowInteropHelper(palette).Handle;
-        foreach (var view in ui.GetOpenUIViews())
-        {
-            using (view)
-            {
-                if (view.ViewId != viewId) continue;
-                var bounds = view.GetWindowRectangle();
-                SetWindowPos(handle, IntPtr.Zero, bounds.Left, bounds.Top, 0, 0, 0x0015);
-            }
-        }
-    }
 
     internal static bool TryMode(Document doc, out bool emergency)
     {
@@ -198,7 +168,7 @@ internal sealed class RouteTools : IDisposable
     void PlaceRiser()
     {
         requested = false;
-        palette.Hide();
+        palette.Suspend(true);
         try { BuiltRiser |= RiserPlacement.Run(ui, tray, size); }
         catch (RevitCanceled) { }
         catch (Exception error) { TaskDialog.Show("BotPlus ЭОМ — Стояк", error.Message); }
@@ -207,7 +177,7 @@ internal sealed class RouteTools : IDisposable
             if (!closed)
             {
                 riser.IsEnabled = true;
-                palette.Show();
+                palette.Suspend(false);
             }
         }
     }
@@ -247,10 +217,9 @@ internal sealed class RouteTools : IDisposable
     public void Dispose()
     {
         if (ReferenceEquals(active, this)) active = null;
-        if (!closed) palette.Close();
+        palette.Dispose();
     }
 
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetFocus();
     [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);

@@ -4,7 +4,7 @@ using BotPlus.RT.Tags.Core.Services;
 
 namespace BotPlus.RT.Tags.RevitApi;
 
-internal sealed class CompactTagPass(Document doc, View view, ITaggingProgressSink progress)
+internal sealed class CompactTagPass(Document doc, View view, ITaggingProgressSink progress, bool shorten, bool resolveCrossings, double minMm, double maxMm)
 {
     private readonly ViewCoordinateFrame _frame = RevitViewAdapter.BuildViewFrame(view);
     private Vec2 Project(XYZ p) => _frame.ProjectToScreen(RevitConverters.ToVec3(p));
@@ -97,7 +97,7 @@ internal sealed class CompactTagPass(Document doc, View view, ITaggingProgressSi
         if (current.Count == 0) return (0, 0, ids.Count);
         var snapshot = RevitViewAdapter.CaptureViewSnapshot(doc, view, current.Keys.ToHashSet());
         var planner = new CompactTagLayout(_frame.SheetMmToModelFeet(1), snapshot.CropBoxScreen,
-            snapshot.Obstacles, snapshot.ModelCurveObstacles, snapshot.ExistingLeaderSegments);
+            snapshot.Obstacles, snapshot.ModelCurveObstacles, snapshot.ExistingLeaderSegments, snapshot.Section, shorten, resolveCrossings, minMm, maxMm);
         // Keep original positions occupied until Revit accepts each move. Revisit
         // blocked tags once the longer leaders have released their space.
         var order = current.Values.OrderByDescending(t => current.Values.Any(o => o.Id != t.Id && t.Leg.ConflictsWith(o.Leg)))
@@ -113,7 +113,7 @@ internal sealed class CompactTagPass(Document doc, View view, ITaggingProgressSi
                 if (progress.IsCancellationRequested) return default;
                 try
                 {
-                    var partner = current.Values.FirstOrDefault(t => t.Id != id && !moved.Contains(t.Id)
+                    var partner = !resolveCrossings ? null : current.Values.FirstOrDefault(t => t.Id != id && !moved.Contains(t.Id)
                         && current[id].Leg.ConflictsWith(t.Leg));
                     if (partner != null && planner.FindPair(current[id], partner, current.Values) is { } pair)
                     {
@@ -142,6 +142,6 @@ internal sealed class CompactTagPass(Document doc, View view, ITaggingProgressSi
             }
             if (moved.Count == before) break;
         }
-        return (moved.Count, current.Values.Count(t => planner.Blocked(t, current.Values)), ids.Count - current.Count);
+        return (moved.Count, current.Values.Count(t => planner.HasConflict(t, current.Values)), ids.Count - current.Count);
     }
 }

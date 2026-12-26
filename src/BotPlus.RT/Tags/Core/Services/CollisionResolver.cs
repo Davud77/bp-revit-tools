@@ -115,14 +115,24 @@ public sealed class CollisionResolver
     /// <summary>Reuse the measured family offsets only on the side for which the symbol was selected.</summary>
     public CollisionResolutionResult Refine(PlacementCandidate measured, IEnumerable<PlacementCandidate> candidates,
         ViewCoordinateFrame frame, ProfileGeometrySettings settings, Rect2D? crop, bool enforceCrop,
-        long elementId, TagTargetGroup group)
+        long elementId, TagTargetGroup group, Func<PlacementCandidate, bool>? fits = null)
     {
         IEnumerable<PlacementCandidate> Positions()
         {
             yield return measured;
             foreach (var other in candidates)
             {
-                if (other.IsLeftSide != measured.IsLeftSide) continue;
+                if (other.IsLeftSide != measured.IsLeftSide)
+                {
+                    if ((fits != null || group.BranchAnchors.Count > 0) && measured.DrawsLeader && string.IsNullOrWhiteSpace(group.Rule.TagTypeLeft)
+                        && string.IsNullOrWhiteSpace(group.Rule.TagTypeRight))
+                    {
+                        var gap = measured.IsLeftSide ? measured.ElbowScreen.X - measured.TagBoxScreen.MaxX
+                            : measured.TagBoxScreen.MinX - measured.ElbowScreen.X;
+                        yield return TagNormalization.AlignShelf(other, measured.HeadScreen, measured.TagBoxScreen, gap);
+                    }
+                    continue;
+                }
                 var shift = other.ElbowScreen - measured.ElbowScreen;
                 if (shift.Length < 1e-7 && other.AnchorScreen.DistanceTo(measured.AnchorScreen) < 1e-7) continue;
                 yield return other with
@@ -133,7 +143,9 @@ public sealed class CollisionResolver
             }
         }
 
-        return Resolve(Positions(), frame, settings, crop, enforceCrop, elementId, group);
+        var options = Positions();
+        if (fits != null) options = options.Where(fits);
+        return Resolve(options, frame, settings, crop, enforceCrop, elementId, group);
     }
 
     public CollisionResolutionResult Resolve(
@@ -144,10 +156,12 @@ public sealed class CollisionResolver
         bool enforceInsideCropBox,
         long? ownElementId = null, TagTargetGroup? group = null)
     {
-        var bufferFeet = frame.SheetMmToModelFeet(settings.CollisionBufferSheetMm);
-        var leaderClearanceFeet = frame.SheetMmToModelFeet(Math.Max(0.8, settings.CollisionBufferSheetMm * 0.8));
+        var bufferMm = group?.Rule.CollisionBufferSheetMm ?? settings.CollisionBufferSheetMm;
+        var bufferFeet = frame.SheetMmToModelFeet(bufferMm);
+        var leaderClearanceFeet = frame.SheetMmToModelFeet(Math.Max(0.8, bufferMm * 0.8));
 
         PlacementCandidate? bestCandidate = null;
+        var bestHasCollision = true;
         var bestTier = int.MaxValue;
         var bestScore = double.PositiveInfinity;
         var bestHardOverlapFeet2 = double.PositiveInfinity;
@@ -168,7 +182,8 @@ public sealed class CollisionResolver
             // Strict Priority 0: completely clean (0 box overlaps, inside CropBox, 0 leader crossings including pipes)
             if (eval.HardOverlapFeet2 <= 1e-10 &&
                 !eval.OutsideCrop &&
-                eval.TotalLeaderCrossings == 0)
+                eval.TotalLeaderCrossings == 0 &&
+                (group?.Outward is not Vec2 outward || (candidate.ElbowScreen - candidate.AnchorScreen).Dot(outward) > 0))
             {
                 return new CollisionResolutionResult
                 {
@@ -182,8 +197,13 @@ public sealed class CollisionResolver
 
             // Prefer a leg crossing a pipe over obscuring a label or leaving the view.
             var tier = eval.OutsideCrop ? 3 : eval.HardOverlapFeet2 > 1e-10 ? 2 : eval.ProtectedHit ? 1 : 0;
+            // Prefer a clear annotation path over a marginal improvement in model clearance.
+            if (group?.BranchAnchors.Count > 0 && !eval.OutsideCrop)
+                tier = eval.AnnotationHits == 0 ? tier : 3 + eval.AnnotationHits;
+            if (eval.OutsideCrop) tier = int.MaxValue - 1;
             if (tier < bestTier || (tier == bestTier && eval.PriorityScore < bestScore))
             {
+                bestHasCollision = eval.HardOverlapFeet2 > 1e-10 || eval.OutsideCrop || eval.TotalLeaderCrossings > 0;
                 bestTier = tier;
                 bestScore = eval.PriorityScore;
                 bestCandidate = candidate;
@@ -199,14 +219,14 @@ public sealed class CollisionResolver
         return new CollisionResolutionResult
         {
             ChosenCandidate = bestCandidate,
-            HasUnresolvedCollision = true,
+            HasUnresolvedCollision = bestHasCollision,
             OverlapAreaModelFeet2 = bestHardOverlapFeet2,
             OverlapAreaSheetMm2 = overlapSheetMm2,
             CollidingWithSummary = bestSummary
         };
     }
 
-    private (double HardOverlapFeet2, bool OutsideCrop, int TotalLeaderCrossings, double PriorityScore, bool ProtectedHit, string Summary)
+    private (double HardOverlapFeet2, bool OutsideCrop, int TotalLeaderCrossings, double PriorityScore, bool ProtectedHit, int AnnotationHits, string Summary)
         EvaluateCandidate(
             PlacementCandidate candidate,
             double bufferFeet,
@@ -229,8 +249,14 @@ public sealed class CollisionResolver
 
         var legSeg = new Segment2D(candidate.AnchorScreen, candidate.ElbowScreen);
         var shelfSeg = new Segment2D(candidate.ElbowScreen, candidate.ShelfFarEndScreen);
+        if (group?.Outward is Vec2 outward && (candidate.ElbowScreen - candidate.AnchorScreen).Dot(outward) <= 0)
+        {
+            // Search the outer side first. Retain the inner side as a fallback in tight spaces.
+            score += weights.LeaderCrossesTagOrText;
+        }
         var hasLeader = candidate.DrawsLeader;
         var protectedHit = false;
+        var annotationHits = 0;
         var area = inflatedBox;
         if (hasLeader)
         {
@@ -266,6 +292,7 @@ public sealed class CollisionResolver
             var areaFeet2 = tagBoxToCheck.IntersectionArea(checkBox);
             if (areaFeet2 > 1e-10)
             {
+                if (obs.Kind is ObstacleKind.ExistingTag or ObstacleKind.CreatedTag or ObstacleKind.TextNote or ObstacleKind.Dimension) annotationHits++;
                 hardOverlapFeet2 += areaFeet2;
                 var areaSheetMm2 = Feet2ToSheetMm2(areaFeet2, frame.ViewScale);
 
@@ -298,6 +325,7 @@ public sealed class CollisionResolver
                 if (legHit || shelfHit)
                 {
                     totalLeaderCrossings++;
+                    if (obs.Kind is ObstacleKind.ExistingTag or ObstacleKind.CreatedTag or ObstacleKind.TextNote or ObstacleKind.Dimension) annotationHits++;
                     protectedHit |= obs.Kind != ObstacleKind.ModelElement;
                     var leaderWeight = obs.Kind switch
                     {
@@ -406,6 +434,7 @@ public sealed class CollisionResolver
             if (existing.IntersectsRect(inflatedBox))
             {
                 protectedHit = true;
+                annotationHits += existing.IntersectsRect(candidate.TagBoxScreen) ? 2 : 1;
                 totalLeaderCrossings++;
                 score += weights.TagOverlapsTagOrText;
                 if (hitLabels.Count < 4) hitLabels.Add("Текст на выноске");
@@ -413,6 +442,8 @@ public sealed class CollisionResolver
             else if (hasLeader && (legSeg.ConflictsWith(existing) || shelfSeg.ConflictsWith(existing)))
             {
                 protectedHit = true;
+                // A real crossing is worse than a near miss within the padding.
+                annotationHits += 2;
                 totalLeaderCrossings++;
                 score += weights.LeaderCrossesAnotherLeader;
                 if (hitLabels.Count < 4) hitLabels.Add("Пересечение выносок");
@@ -444,7 +475,7 @@ public sealed class CollisionResolver
             }
         }
 
-        return (hardOverlapFeet2, outsideCrop, totalLeaderCrossings, score, protectedHit, string.Join(", ", hitLabels));
+        return (hardOverlapFeet2, outsideCrop, totalLeaderCrossings, score, protectedHit, annotationHits, string.Join(", ", hitLabels));
     }
 
     private static bool ShouldCheckObstacle(ObstacleRect obs, ProfileGeometrySettings settings)

@@ -7,7 +7,7 @@ using BotPlus.Shared;
 namespace BotPlus.RT;
 
 /// <summary>
-/// «Секущий диапазон»: four planes — level, offset and a slider — applied to the view right away through <see cref="Apply"/>
+/// «Секущий диапазон»: four planes — level, offset and a slider — applied after a pause or on acceptance through <see cref="Apply"/>
 /// (the caller wraps the changes in a transaction group). «Принять» keeps them, «Отмена» or closing rolls them back.
 /// </summary>
 internal sealed class ViewRangeWindow : Window
@@ -25,12 +25,8 @@ internal sealed class ViewRangeWindow : Window
     readonly IReadOnlyList<LevelInfo> levels;
     readonly LevelInfo associated;
     readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), MinHeight = 18 };
-    // Live update while dragging: the first change applies at once, further ones at most every 30 ms (the latest value wins).
-    // The pause adapts to the model: on a heavy plan one apply (regeneration) takes a second or more, and applying again right away
-    // froze Revit and the slider. Between applies the window stays responsive; the latest value is always applied in the end.
-    readonly DispatcherTimer delay = new() { Interval = TimeSpan.FromMilliseconds(MinPauseMs) };
-    const int MinPauseMs = 60, MaxPauseMs = 1500;
-    bool queued;
+    readonly DispatcherTimer delay = new() { Interval = TimeSpan.FromMilliseconds(300) };
+    readonly bool isTemplate;
     bool loading;
     string? lastApplied;
 
@@ -39,9 +35,9 @@ internal sealed class ViewRangeWindow : Window
     internal IReadOnlyList<RangeRow> Rows => lines.Select(l => l.Row).ToList();
     internal int Applied { get; private set; }
 
-    internal ViewRangeWindow(IReadOnlyList<RangeRow> rows, IReadOnlyList<LevelInfo> levels, LevelInfo associated, string? note)
+    internal ViewRangeWindow(IReadOnlyList<RangeRow> rows, IReadOnlyList<LevelInfo> levels, LevelInfo associated, string? note, bool isTemplate = false)
     {
-        this.levels = levels; this.associated = associated;
+        this.isTemplate = isTemplate; this.levels = levels; this.associated = associated;
         Title = "Секущий диапазон"; Width = 640; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var root = new StackPanel { Margin = new Thickness(14) }; Content = root;
@@ -57,6 +53,7 @@ internal sealed class ViewRangeWindow : Window
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
             var title = new TextBlock { Text = ViewRangePolicy.Title(row.Plane), VerticalAlignment = VerticalAlignment.Center };
             var choices = ViewRangePolicy.Choices(row.Plane, levels, associated);
+            if (isTemplate) choices.RemoveAll(c => c.Kind == LevelKind.Level && c.LevelId != row.Level.LevelId);
             var level = new ComboBox { ItemsSource = choices, IsEnabled = row.Plane != RangePlane.Cut, Margin = new Thickness(0, 0, 10, 0) };
             level.SelectedItem = choices.FirstOrDefault(c => c.Kind == row.Level.Kind && (c.Kind != LevelKind.Level || c.LevelId == row.Level.LevelId)) ?? choices[0];
             row.Level = (LevelChoice)level.SelectedItem;
@@ -83,7 +80,7 @@ internal sealed class ViewRangeWindow : Window
             offset.TextChanged += (_, _) =>
             {
                 if (loading) return;
-                if (!ViewRangePolicy.TryParseOffset(offset.Text, out double mm)) { Show(line.Row.Plane, "Смещение — число в мм."); return; }
+                if (!ViewRangePolicy.TryParseOffset(offset.Text, out double mm)) { Changed(); return; }
                 row.OffsetMm = mm;
                 loading = true; Range(line); loading = false;
                 Changed();
@@ -97,7 +94,8 @@ internal sealed class ViewRangeWindow : Window
         ok.Click += (_, _) => Accept();
         buttons.Children.Add(ok); buttons.Children.Add(cancel);
         root.Children.Add(buttons);
-        delay.Tick += (_, _) => { delay.Stop(); if (!queued) return; queued = false; Push(); delay.Start(); };
+        delay.Tick += (_, _) => { if (!lines.Any(l => l.Slider.IsMouseCaptureWithin)) Push(); };
+        Closed += (_, _) => delay.Stop();
         lastApplied = Key();
         Validate();
         BotPlusTheme.Apply(this);
@@ -120,6 +118,9 @@ internal sealed class ViewRangeWindow : Window
     bool Validate()
     {
         foreach (var l in lines) l.Frame.BorderBrush = System.Windows.Media.Brushes.Transparent;
+        foreach (var l in lines)
+            if (l.Offset.IsEnabled && !ViewRangePolicy.TryParseOffset(l.Offset.Text, out _))
+            { Show(l.Row.Plane, "Смещение — число в мм."); return false; }
         var problem = ViewRangePolicy.Validate(Rows, levels, associated);
         if (problem is { } p) { Show(p.Plane, p.Message); return false; }
         status.Text = ""; return true;
@@ -135,20 +136,18 @@ internal sealed class ViewRangeWindow : Window
 
     void Changed()
     {
-        if (!Validate()) { queued = false; return; }
-        if (delay.IsEnabled) { queued = true; return; }
-        Push(); delay.Start();
+        delay.Stop();
+        if (Validate() && !isTemplate) delay.Start();
     }
 
     /// <summary>Applies the current rows if they changed and are valid. Public for the checks.</summary>
     internal bool Push()
     {
+        delay.Stop();
         if (!Validate()) return false;
         string key = Key();
         if (key == lastApplied) return true;
-        var watch = System.Diagnostics.Stopwatch.StartNew();
         string? error = Apply?.Invoke(Rows);
-        delay.Interval = TimeSpan.FromMilliseconds(Math.Clamp(watch.ElapsedMilliseconds * 0.5, MinPauseMs, MaxPauseMs));
         if (error != null)
         {
             status.SetResourceReference(TextBlock.ForegroundProperty, "BP.Error");
@@ -162,7 +161,6 @@ internal sealed class ViewRangeWindow : Window
 
     void Accept()
     {
-        delay.Stop(); queued = false;
         if (!Push()) return;
         DialogResult = true;
     }

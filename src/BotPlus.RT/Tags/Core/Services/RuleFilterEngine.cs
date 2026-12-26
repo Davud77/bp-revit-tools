@@ -141,7 +141,7 @@ public sealed class RuleFilterEngine
             }
         }
 
-        if (filters.MinSegmentLengthMm > 0 && element.IsLinear &&
+        if (rule.DeduplicationMode != DeduplicationMode.CollectorBranches && filters.MinSegmentLengthMm > 0 && element.IsLinear &&
             element.VisibleLengthMm < filters.MinSegmentLengthMm)
         {
             return new RuleEvaluationResult(false, SkipReason.TooShortSegment,

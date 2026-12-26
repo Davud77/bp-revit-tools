@@ -4,7 +4,7 @@
     <UseWPF>true</UseWPF>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>2.3.9</Version>
+    <Version>2.3.20</Version>
     <RevitInstallDir Condition="'$(RevitInstallDir)' == ''">C:\Program Files\Autodesk\Revit 2026</RevitInstallDir>
   </PropertyGroup>
   <ItemGroup>
@@ -22,4 +22,7 @@
   </ItemGroup>
   <ItemGroup><Compile Include="../Shared/BotPlusUi.cs" Link="Shared/BotPlusUi.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../Shared/OutputPaths.cs" Link="Shared/OutputPaths.cs" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../modules/eom/UI/FloatingToolbar*.cs" Link="Shared/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

@@ -8,6 +8,7 @@ namespace Autodesk.Revit.UI
     }
     public class UIControlledApplication
     {
+        public event EventHandler SelectionChanged { add { } remove { } }
         public List<string> Panels { get; } = [];
         public HashSet<string> Tabs { get; } = [];
         public void CreateRibbonTab(string name)
@@ -18,10 +19,18 @@ namespace Autodesk.Revit.UI
         {
             if (!Tabs.Contains(tab)) throw new InvalidOperationException("Missing tab " + tab);
             Panels.Add(name);
-            return new();
+            return new(name);
         }
     }
-    public class RibbonPanel { public static readonly List<string> Buttons = []; public void AddItem(PushButtonData data) => Buttons.Add(data.Id); }
+    public class RibbonPanel(string panelName)
+    {
+        public static readonly List<string> Buttons = [];
+        public void AddItem(PushButtonData data)
+        {
+            if (data.Id == "BotPlusViewManager" && panelName != "Виды") throw new Exception("Wrong view manager panel");
+            Buttons.Add(data.Id);
+        }
+    }
     public class PushButtonData { public string Id {get;} public string AvailabilityClassName {get;set;}=""; public string ToolTip {get;set;}=""; public PushButtonData(string id,string text,string assembly,string type) { Id = id; } }
     public static class TaskDialog { public static void Show(string title, string message) => State.Errors.Add(message); }
 }
@@ -120,3 +129,26 @@ namespace BotPlus.RT
 }
 
 namespace BotPlus.RT.Tags.RevitApi { public sealed class AutoTagCommand { } public sealed class NormalizeTagsCommand { } }
+namespace BotPlus.RT
+{
+    public sealed class SystemFilterCommand { }
+    public sealed class SystemFilterAvailable { }
+    internal static class SystemFilterService
+    {
+        public static void Attach(Autodesk.Revit.UI.UIControlledApplication app) {}
+        public static void Detach(Autodesk.Revit.UI.UIControlledApplication app) {}
+    }
+}
+namespace BotPlus.RT { public sealed class ViewManagerCommand { } }
+namespace BotPlus.RT.Tags.RevitApi { public static class PlacementHandler { public static void BrowserSelectionChanged(object? sender, EventArgs args) { } } }
+
+namespace BotPlus.RT
+{
+    public sealed class ViewportTitleCommand { }
+    internal static class ViewportTitles
+    {
+        public static bool Active;
+        public static void Attach(Autodesk.Revit.UI.UIControlledApplication app) => Active = true;
+        public static void Detach(Autodesk.Revit.UI.UIControlledApplication app) => Active = false;
+    }
+}

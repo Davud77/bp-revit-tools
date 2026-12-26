@@ -8,7 +8,7 @@ namespace BotPlus.RT.Tags.Core.Services;
 /// </summary>
 public static class DefaultProfilesFactory
 {
-    public const int CurrentSchemaVersion = 21;
+    public const int CurrentSchemaVersion = 24;
 
     public static ProfileConfigurationStore CreateDefaultStore()
     {
@@ -1022,7 +1022,8 @@ public static class DefaultProfilesFactory
         double leaderAngle = 45.0,
         double leaderLengthMm = 6.0,
         double multiLeaderRadiusMm = 450.0,
-        bool isEnabled = true) => new()
+        bool isEnabled = true,
+        DeduplicationMode mode = DeduplicationMode.MultiLeaderGroup) => new()
         {
             Id = id,
             Name = name,
@@ -1052,7 +1053,7 @@ public static class DefaultProfilesFactory
             FontHeightMm = 2.5,
             ShelfMarginMm = 1.5,
             EstimatedTagHeightSheetMm = 4.5,
-            DeduplicationMode = DeduplicationMode.MultiLeaderGroup,
+            DeduplicationMode = mode,
             GroupingParameterName = "Имя системы, Размер",
             MultiLeaderRadiusMm = multiLeaderRadiusMm
         };
@@ -1218,6 +1219,8 @@ public static class DefaultProfilesFactory
             MultiLeaderRadiusMm = 600.0
         };
 
+    internal const string WaterEquipmentPattern = "Коллектор|Manifold|Насос|Резервуар|Pump";
+
     public static TaggingProfile CreateVkWaterPlanProfile() => new()
     {
         Id = "plan-vk-water",
@@ -1235,24 +1238,29 @@ public static class DefaultProfilesFactory
                 "vk-water-plan-risers",
                 "Стояки В1/Т3/Т4/В2 (Сокращение + Номер стояка + Диаметр)",
                 WaterSystemRegex,
-                minLengthMm: 800,
-                DeduplicationMode.EveryElement),
-            CreatePipeValveRule(
+                minLengthMm: 1200,
+                DeduplicationMode.OnePerRiserColumn),
+            CreateEquipRule(
                 "vk-water-plan-uvp",
-                "Узлы УВП, пожарные краны ПК и запорная арматура",
+                "УВП и пожарные шкафы",
                 priority: 20,
-                familyRegex: "УВП|Счетчик|Счётчик|Узел|Водомер|Пожарн|ПК|Кран|Задвиж|Затвор|Редуктор|Обратн|К\\.Ш|З\\.Д|О\\.К"),
+                familyRegex: "УВП|Пожарный[ _-]*шкаф",
+                dedup: DeduplicationMode.EveryElement),
             CreateEquipRule(
                 "vk-water-plan-equip",
                 "Коллекторы, насосные установки и резервуары",
                 priority: 25,
-                familyRegex: null),
+                familyRegex: WaterEquipmentPattern),
+            CreatePipeValveRule("vk-water-plan-collectors", "Коллекторы трубопроводов", 26,
+                familyRegex: "Коллектор|Manifold"),
+            CreatePipeValveRule("vk-water-plan-valves", "Запорная арматура и водомеры", 40,
+                familyRegex: "Счетчик|Счётчик|Водомер|Кран|Задвиж|Затвор|Редуктор|Обратн", isEnabled: false),
             CreatePipeHorizRule(
                 "vk-water-plan-horiz-pipes",
-                "Магистрали и поэтажные подводки (от 1.4 м, группировка параллельных)",
+                "Магистрали и поэтажные подводки",
                 priority: 35,
                 systemRegex: WaterSystemRegex,
-                minLengthMm: 1400),
+                minLengthMm: 1400, mode: DeduplicationMode.CollectorBranches),
             new()
             {
                 Id = "vk-water-plan-plumbing",
@@ -1492,10 +1500,10 @@ public static class DefaultProfilesFactory
 
     private static TaggingRule VentilationEquipment()
     {
-        var rule = CreateEquipRule("axo-vent-equip", "Оборудование вентиляции · ADSK_Марка в рамке", 25,
+        var rule = CreateEquipRule("axo-vent-equip", "Оборудование вентиляции · ADSK_Марка", 25,
             VentEquipmentRegex + "|ВКОП|КРОВ|ВКР|ВКП|ВЦ[0-9_-]|ВЕЗА", DeduplicationMode.EveryElement);
-        rule.TagFamilyName = "ADSK_M_Оборудование_Отопительный прибор|ADSK_M_Оборудование";
-        rule.TagTypeName = "ADSK_Марка в рамке_20|ADSK_Марка_20";
+        rule.TagFamilyName = "ADSK_M_Оборудование";
+        rule.TagTypeName = "ADSK_Марка_15";
         rule.FilterConditions.RequiredParameters = [new() { ParameterName = "ADSK_Марка", Scope = ParameterScope.InstanceOrType }];
         rule.TextPreviewParameters = ["ADSK_Марка"];
         rule.GroupingParameterName = "ADSK_Марка";
@@ -1536,18 +1544,18 @@ public static class DefaultProfilesFactory
             new()
             {
                 Id = "axo-vent-acc",
-                Name = "Клапаны КПУ / КЛАБ / дроссели (автоподбор до 85 мм)",
+                Name = "Клапаны КПУ / КЛАБ / дроссели (ADSK_Марка)",
                 Priority = 20,
                 Category = "OST_DuctAccessory",
                 FilterConditions = new FilterConditions
                 {
                     RequiredParameters = new List<ParameterRequirement>
                     {
-                        new() { ParameterName = "ADSK_Наименование|ADSK_Наименование краткое|ADSK_Марка", Scope = ParameterScope.InstanceOrType }
+                        new() { ParameterName = "ADSK_Марка", Scope = ParameterScope.InstanceOrType }
                     }
                 },
                 TagFamilyName = "ADSK_M_Арматура воздуховодов",
-                TagTypeName = "ADSK_Наименование_85",
+                TagTypeName = "ADSK_Марка_15",
                 HasLeader = true,
                 LeaderEndCondition = LeaderEndConditionMode.Free,
                 LeaderAngleDegrees = 60.0,
@@ -1560,7 +1568,7 @@ public static class DefaultProfilesFactory
                     PlacementSector.RightDown
                 },
                 AutoShelfMode = AutoShelfMode.ByTypeName,
-                TextPreviewParameters = new List<string> { "ADSK_Наименование|ADSK_Наименование краткое|ADSK_Марка" },
+                TextPreviewParameters = new List<string> { "ADSK_Марка" },
                 FontHeightMm = 2.5,
                 ShelfMarginMm = 1.5,
                 EstimatedTagHeightSheetMm = 4.5,
@@ -1573,13 +1581,6 @@ public static class DefaultProfilesFactory
                 Name = "Диффузоры и клапаны ДУ (ADSK_M_Воздухораспределители)",
                 Priority = 30,
                 Category = "OST_DuctTerminal",
-                FilterConditions = new FilterConditions
-                {
-                    RequiredParameters = new List<ParameterRequirement>
-                    {
-                        new() { ParameterName = "ADSK_Наименование краткое|ADSK_Марка", Scope = ParameterScope.InstanceOrType }
-                    }
-                },
                 TagFamilyName = "ADSK_M_Воздухораспределители",
                 TagTypeName = "ADSK_Марка / Расход_25",
                 HasLeader = true,
@@ -1587,7 +1588,7 @@ public static class DefaultProfilesFactory
                 LeaderAngleDegrees = 60.0,
                 LeaderLengthSheetMm = 5.0,
                 AutoShelfMode = AutoShelfMode.ByTypeName,
-                TextPreviewParameters = new List<string> { "ADSK_Наименование краткое|ADSK_Марка" },
+                TextPreviewParameters = new List<string> { "ADSK_Марка", "Расход" },
                 FontHeightMm = 2.5,
                 ShelfMarginMm = 1.5,
                 EstimatedTagHeightSheetMm = 4.0,
@@ -1598,7 +1599,7 @@ public static class DefaultProfilesFactory
                 "Горизонтальные ветки и магистрали (Имя системы / Размер)",
                 priority: 40,
                 SegmentOrientationFilter.HorizontalOnly,
-                minLengthMm: 1000,
+                minLengthMm: 250,
                 tagTypeName: "Имя системы / Размер_15",
                 DeduplicationMode.MultiLeaderGroup,
                 leaderAngle: 60.0,

@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.DB.Electrical;
 using Autodesk.Revit.UI;
@@ -19,7 +18,7 @@ internal static class ConduitSelectionToolbar
             && SelectedIds.SequenceEqual(other.SelectedIds) && Ids.SequenceEqual(other.Ids);
     }
     static Selection? current;
-    static Window? palette;
+    static FloatingToolbar? palette;
     static ToggleButton? mode;
     static Button? reverse;
     static Button? connectPanel;
@@ -81,7 +80,7 @@ internal static class ConduitSelectionToolbar
             if (elements.Count == 0) { Hide(); return; }
 
             var selection = new Selection(ui.Document, ui.ActiveView.Id, selectedIds, elements.Select(e => e.Id).ToArray());
-            if (!selection.Matches(current) || palette is { IsVisible: false })
+            if (!selection.Matches(current))
             {
                 Hide();
                 Open(ui, selection, elements);
@@ -114,15 +113,10 @@ internal static class ConduitSelectionToolbar
 
     static void Open(UIDocument ui, Selection selection, List<Element> elements)
     {
+        using var view = ui.GetOpenUIViews().FirstOrDefault(v => v.ViewId == selection.View);
+        if (view == null) return;
+        var bounds = view.GetWindowRectangle();
         current = selection;
-        var window = new Window
-        {
-            Title = FloatingToolbar.Title, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
-            SizeToContent = SizeToContent.WidthAndHeight, ShowActivated = false, ShowInTaskbar = false
-        };
-        palette = window;
-        BotPlusTheme.Apply(window);
-        new WindowInteropHelper(window).Owner = ui.Application.MainWindowHandle;
         var controls = new StackPanel { Orientation = Orientation.Horizontal };
         var toggle = new ToggleButton { Content = FloatingToolbarIcons.Draw(FloatingToolbarIcons.Emergency), Width = 34, Height = 32, Padding = new Thickness(4),
             IsThreeState = true, IsEnabled = !ui.Document.IsReadOnly };
@@ -163,9 +157,8 @@ internal static class ConduitSelectionToolbar
                 controls.Children.Add(connectSwitch);
             }
         }
-        window.Content = FloatingToolbar.Layout(controls, () => Hide(keepSelection: true));
-        window.SourceInitialized += (_, _) => RouteTools.AnchorPalette(window, ui, selection.View);
-        window.Show();
+        palette = new FloatingToolbar(ui.Application.MainWindowHandle, FloatingToolbar.Context.Selection, controls,
+            () => Hide(keepSelection: true), bounds.Left, bounds.Top);
     }
 
     static Button IconButton(string geometry, string name, string tooltip, Action action)
@@ -218,6 +211,6 @@ internal static class ConduitSelectionToolbar
         reverse = null;
         connectPanel = null;
         connectSwitch = null;
-        window?.Close();
+        window?.Dispose();
     }
 }

@@ -114,6 +114,11 @@ internal sealed class KeyboardInput : IDisposable
             Pressed(0x5b) || Pressed(0x5c)) return false;
         if (Pressed(VkShift)) modifiers |= ShortcutModifiers.Shift;
 
+        if (key == 0x20) // VK_SPACE
+        {
+            shortcut = new(modifiers, Shortcut.Space.ToString());
+            return true;
+        }
         if (key is >= 0x70 and <= 0x7b)
         {
             shortcut = new(modifiers, $"F{key - 0x6f}");

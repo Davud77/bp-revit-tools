@@ -5,9 +5,13 @@ using Autodesk.Revit.DB;
 
 namespace BotPlus.RT.Tags.RevitApi;
 
-internal sealed class ViewTagSnapshot
+internal sealed record ViewTagSnapshot
 {
     public required ViewCoordinateFrame Frame { get; init; }
+    public SectionVolume? Section { get; init; }
+    internal ViewTagSnapshot ForSection(bool enabled) => enabled || Section == null ? this : this with { Section = null };
+    internal bool Inside3D(Vec2 p) => (Section?.Inside(p) ?? true) && (CropBoxScreen?.Contains(p) ?? true);
+    internal bool Inside3D(Rect2D box) => (Section?.Inside(box) ?? true) && (CropBoxScreen?.ContainsRect(box) ?? true);
     public Rect2D? CropBoxScreen { get; init; }
     public Rect2D ModelContentBoundsScreen { get; init; }
     public required List<ObstacleRect> Obstacles { get; init; }
@@ -139,6 +143,16 @@ internal static class RevitViewAdapter
     {
         var frame = BuildViewFrame(view);
         var cropRect = GetCropBoxScreenRect(view, frame);
+        SectionVolume? section = null;
+        if (view is View3D { IsSectionBoxActive: true } three)
+        {
+            using var box = three.GetSectionBox();
+            var transform = box.Transform;
+            section = new SectionVolume(RevitConverters.ToVec3(transform.Origin),
+                RevitConverters.ToVec3(transform.BasisX), RevitConverters.ToVec3(transform.BasisY),
+                RevitConverters.ToVec3(transform.BasisZ), RevitConverters.ToVec3(box.Min),
+                RevitConverters.ToVec3(box.Max), frame);
+        }
         var obstacles = new List<ObstacleRect>();
         var curveObstacles = new List<ModelCurveObstacle>();
         var existingLeaders = new List<Segment2D>();
@@ -291,8 +305,11 @@ internal static class RevitViewAdapter
             // Register exact continuous centerline segments for linear MEP curves so leaders cannot slip through sample gaps
             if (elem.Location is LocationCurve locCurve && locCurve.Curve != null)
             {
-                var p0 = frame.ProjectToScreen(RevitConverters.ToVec3(locCurve.Curve.GetEndPoint(0)));
-                var p1 = frame.ProjectToScreen(RevitConverters.ToVec3(locCurve.Curve.GetEndPoint(1)));
+                var a = RevitConverters.ToVec3(locCurve.Curve.GetEndPoint(0));
+                var b = RevitConverters.ToVec3(locCurve.Curve.GetEndPoint(1));
+                if (section != null && !section.Clip(a, b, out a, out b)) continue;
+                var p0 = frame.ProjectToScreen(a);
+                var p1 = frame.ProjectToScreen(b);
                 var segLen = p0.DistanceTo(p1);
                 if (segLen > frame.SheetMmToModelFeet(1.0))
                 {
@@ -321,6 +338,7 @@ internal static class RevitViewAdapter
         return new ViewTagSnapshot
         {
             Frame = frame,
+            Section = section,
             CropBoxScreen = cropRect,
             ModelContentBoundsScreen = contentBounds,
             Obstacles = obstacles,

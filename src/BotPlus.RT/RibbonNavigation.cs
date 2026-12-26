@@ -229,6 +229,14 @@ internal sealed class RibbonNavigation : IExternalEventHandler, IDisposable
         }
 
         if (tool.Section != null) SelectSection(tool.Section);
+        PostButton(app, tool);
+    }
+
+    internal RibbonTool? FindButton(string id) =>
+        tools.FirstOrDefault(tool => tool.Id == id && tool.Button != null && EnabledModule(tool.Module));
+
+    internal static void PostButton(UIApplication app, RibbonTool tool)
+    {
         var native = GetNativeItem?.Invoke(tool.Button, null) as NativeRibbon.RibbonItem;
         var id = native is { IsEnabled: true } ? RevitCommandId.LookupCommandId(native.Id) : null;
         if (id == null || !app.CanPostCommand(id))

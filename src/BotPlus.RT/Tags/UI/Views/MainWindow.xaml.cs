@@ -11,6 +11,9 @@ public partial class MainWindow : Window
         InitializeComponent();
         BotPlus.Shared.BotPlusTheme.Apply(this);
         DataContext = viewModel;
+        void SyncScope() => RunActive.Visibility=viewModel.FromSheet || viewModel.HasSelectedBrowserViews ? Visibility.Collapsed : Visibility.Visible;
+        SyncScope();
+        viewModel.PropertyChanged+=(_,e)=>{ if(e.PropertyName==nameof(MainViewModel.FromSheet)) SyncScope(); };
         viewModel.RequestProfileDetails = (title, name, kind) =>
         {
             var dialog = new ProfileWindow(title, name, kind) { Owner = this };
@@ -20,15 +23,15 @@ public partial class MainWindow : Window
 
     internal bool CommitEdits()
     {
-        foreach (var field in new[] { ProfileElbow, RuleElbow })
+        foreach (var panel in RuleGeometry.Children.OfType<StackPanel>())
+        foreach (var field in panel.Children.OfType<TextBox>())
         {
-            if (field == RuleElbow && field.DataContext == null) continue;
-            field.GetBindingExpression(TextBox.TextProperty)?.UpdateSource();
+            if (field.DataContext == null) continue;
+            var binding = field.GetBindingExpression(TextBox.TextProperty);
+            if (binding?.IsDirty == true) binding.UpdateSource();
             if (Validation.GetHasError(field)) return false;
         }
         return RuleGrid.CommitEdit(DataGridEditingUnit.Cell, true) &&
                RuleGrid.CommitEdit(DataGridEditingUnit.Row, true);
     }
-
-    private void CloseClick(object sender, RoutedEventArgs e) => Close();
 }

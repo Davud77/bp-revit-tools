@@ -11,6 +11,9 @@ public sealed class TagTargetGroup
     public required TaggingRule Rule { get; init; }
     public required ElementDescriptor PrimaryElement { get; init; }
     public required List<ElementDescriptor> Elements { get; init; }
+    internal Vec2? Outward { get; set; }
+    public IReadOnlyList<Vec2> BranchAnchors { get; init; } = [];
+    internal IReadOnlyList<Vec2> SharedAnchors { get; init; } = [];
     public string? GroupingKey { get; init; }
 }
 
@@ -25,7 +28,7 @@ public sealed class GroupingPlanner
 {
     public IReadOnlyList<TagTargetGroup> BuildGroups(
         IReadOnlyList<ElementDescriptor> matchedElements,
-        TaggingRule rule)
+        TaggingRule rule, ViewCoordinateFrame? frame = null)
     {
         if (matchedElements.Count == 0)
         {
@@ -34,11 +37,13 @@ public sealed class GroupingPlanner
 
         switch (rule.DeduplicationMode)
         {
+            case DeduplicationMode.CollectorBranches:
+                return Array.Empty<TagTargetGroup>(); // Requires connector topology from the view.
             case DeduplicationMode.OnePerMarkValuePerView:
                 return BuildUniqueValueGroups(matchedElements, rule);
 
             case DeduplicationMode.MultiLeaderGroup:
-                return BuildMultiLeaderGroups(matchedElements, rule);
+                return BuildMultiLeaderGroups(matchedElements, rule, frame);
 
             case DeduplicationMode.OnePerRiserColumn:
                 return BuildOnePerRiserColumnGroups(matchedElements, rule);
@@ -98,9 +103,20 @@ public sealed class GroupingPlanner
 
     private static List<TagTargetGroup> BuildMultiLeaderGroups(
         IReadOnlyList<ElementDescriptor> elements,
-        TaggingRule rule)
+        TaggingRule rule, ViewCoordinateFrame? frame)
     {
         var radiusFeet = UnitConvert.MmToFeet(Math.Max(50.0, rule.MultiLeaderRadiusMm));
+        Vec2 Tip(ElementDescriptor element, Vec2 anchor)
+        {
+            if (frame != null) return element.BranchAnchor(anchor, frame, rule.AnchorAtTerminalEnd);
+            if (rule.AnchorAtTerminalEnd && element.ScreenTerminalEndPoint is Vec2 end) return end;
+            if (!element.IsLinear || element.IsVertical || element.ScreenLineStart is not Vec2 a ||
+                element.ScreenLineEnd is not Vec2 b || a.DistanceTo(b) < 1e-5) return element.ScreenAnchorPoint;
+            var axis = b - a;
+            return a + axis * Math.Clamp((anchor - a).Dot(axis) / axis.Dot(axis), 0, 1);
+        }
+
+        var maxSpan = Math.Min(radiusFeet, frame?.SheetMmToModelFeet(10) ?? radiusFeet);
         var collinearRunMergeFeet = UnitConvert.MmToFeet(12000.0);
         var collinearLateralTolFeet = UnitConvert.MmToFeet(10.0);
 
@@ -129,6 +145,10 @@ public sealed class GroupingPlanner
             var seed = ordered[i];
             var seedKey = keys[i];
             var leaderElements = new List<ElementDescriptor> { seed };
+            var anchors = rule.AnchorAtTerminalEnd
+                ? new List<Vec2> { seed.ScreenTerminalEndPoint ?? seed.ScreenAnchorPoint }
+                : new List<Vec2> { seed.ScreenAnchorPoint };
+            if (!rule.AnchorAtTerminalEnd) anchors.AddRange(seed.AlternativeScreenAnchors);
             assigned.Add(i);
 
             if (!string.IsNullOrWhiteSpace(seedKey))
@@ -175,6 +195,16 @@ public sealed class GroupingPlanner
                     var dist = seed.ModelAnchorPoint.DistanceTo(candidate.ModelAnchorPoint);
                     if (dist <= radiusFeet || AreParallelAdjacentRuns(seed, candidate, radiusFeet))
                     {
+                        // Overlap of long parallel runs does not guarantee nearby leader ends.
+                        // Retain only slides that work for every pair, including secondary tips.
+                        var compatible = anchors.Where(anchor =>
+                        {
+                            var tip = Tip(candidate, anchor);
+                            return anchor.DistanceTo(tip) <= maxSpan &&
+                                leaderElements.Skip(1).All(other => Tip(other, anchor).DistanceTo(tip) <= maxSpan);
+                        }).ToList();
+                        if (compatible.Count == 0) continue;
+                        anchors = compatible;
                         leaderElements.Add(candidate);
                         assigned.Add(j);
                     }
@@ -186,6 +216,7 @@ public sealed class GroupingPlanner
                 Rule = rule,
                 PrimaryElement = seed,
                 Elements = leaderElements,
+                SharedAnchors = leaderElements.Count > 1 ? anchors : [],
                 GroupingKey = seedKey
             });
         }
@@ -201,7 +232,7 @@ public sealed class GroupingPlanner
         IReadOnlyList<ElementDescriptor> elements,
         TaggingRule rule)
     {
-        var columnRadiusFeet = UnitConvert.MmToFeet(250.0);
+        var columnRadiusFeet = UnitConvert.MmToFeet(rule.Id == "vk-water-plan-risers" ? 10.0 : 250.0);
         var ordered = elements
             .OrderBy(e => e.ModelAnchorPoint.Z)
             .ThenBy(e => e.ElementId)

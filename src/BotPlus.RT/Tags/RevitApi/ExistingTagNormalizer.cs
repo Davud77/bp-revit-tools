@@ -6,28 +6,35 @@ namespace BotPlus.RT.Tags.RevitApi;
 
 internal sealed class ExistingTagNormalizer
 {
-    private readonly TagNormalization _policy = new();
     private readonly List<string> _details = new();
     private int _created, _elbows, _shelfFailures, _skipped;
 
     public string Run(Document doc, IReadOnlyList<View> views,
-        HashSet<long>? selected, ITaggingProgressSink progress, bool resizeShelves, bool alignElbows, bool compact)
+        HashSet<long>? selected, ITaggingProgressSink progress, bool resizeShelves, bool alignElbows, bool shorten, bool resolveCrossings, bool clearHighlight, double minMm, double maxMm)
     {
+        var compact = shorten || resolveCrossings;
+        var geometry = resizeShelves || alignElbows || compact;
         var targets = new List<(View View, ElementId Id)>();
+        var graphics = new List<(View View, ElementId Id)>();
         foreach (var view in views)
         {
-            if (!RevitViewAdapter.ClassifyView(view).IsSupported || view is View3D { IsLocked: false })
+            if (!FilteredElementCollector.IsViewValidForElementIteration(doc, view.Id))
             {
-                Skip(view.Name, "вид не поддерживается или 3D-вид не заблокирован");
+                Skip(view.Name, "вид недоступен");
                 continue;
             }
-
+            var canEdit = RevitViewAdapter.ClassifyView(view).IsSupported && view is not View3D { IsLocked: false };
+            if (geometry && !canEdit) Skip(view.Name, "геометрия недоступна на этом виде");
             foreach (var tag in new FilteredElementCollector(doc, view.Id).OfClass(typeof(IndependentTag)).Cast<IndependentTag>())
-                if (tag.OwnerViewId == view.Id && tag.HasLeader && (selected == null || selected.Contains(tag.Id.Value)))
-                    targets.Add((view, tag.Id));
+            {
+                if (tag.OwnerViewId != view.Id || selected != null && !selected.Contains(tag.Id.Value)) continue;
+                if (clearHighlight) graphics.Add((view, tag.Id));
+                if (geometry && canEdit && tag.HasLeader) targets.Add((view, tag.Id));
+            }
         }
 
-        if (targets.Count == 0) return "На выбранных видах нет доступных марок с выноской." + Details();
+        int checkedCount = clearHighlight ? graphics.Count : targets.Count;
+        if (checkedCount == 0) return "В выбранной области нет подходящих марок." + Details();
         using var tx = new Transaction(doc, "BotPlus RT — нормализация выносок");
         tx.Start();
         var changed = new HashSet<long>();
@@ -99,7 +106,7 @@ internal sealed class ExistingTagNormalizer
             foreach (var group in targets.Where(t => !failed.Contains(t.Id.Value)).GroupBy(t => t.View))
             {
                 doc.Regenerate();
-                var result = new CompactTagPass(doc, group.Key, progress)
+                var result = new CompactTagPass(doc, group.Key, progress, shorten, resolveCrossings, minMm, maxMm)
                     .Run(group.Select(t => t.Id).ToList(), changed, _details);
                 if (progress.IsCancellationRequested)
                 {
@@ -111,11 +118,42 @@ internal sealed class ExistingTagNormalizer
                 excluded += result.Excluded;
             }
         }
+        int cleared = 0;
+        for (int i = 0; i < graphics.Count; i++)
+        {
+            var (view, id) = graphics[i];
+            progress.ReportProgress(i + 1, graphics.Count, $"Снятие красного цвета · {view.Name}");
+            if (progress.IsCancellationRequested)
+            {
+                tx.RollBack();
+                return "Нормализация отменена. Все изменения отменены.";
+            }
+            try
+            {
+                using var settings = view.GetElementOverrides(id);
+                using var color = settings.ProjectionLineColor;
+                if (color is not { IsValid: true, Red: 255, Green: 64, Blue: 64 }) continue;
+                settings.SetProjectionLineColor(Color.InvalidColorValue);
+                view.SetElementOverrides(id, settings);
+                changed.Add(id.Value);
+                cleared++;
+            }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Exception ex)
+            {
+                failed.Add(id.Value);
+                Skip($"#{id.Value} — цвет", ex.Message);
+            }
+        }
         if (changed.Count == 0) tx.RollBack();
         else if (tx.Commit() != TransactionStatus.Committed) return "Revit не сохранил изменения.";
-        return $"Проверено марок: {targets.Count}\nИзменено: {changed.Count}\nИсправлено перегибов: {_elbows}\nСоздано типоразмеров: {_created}\nНе удалось подобрать полку: {_shelfFailures}" +
+        var unchanged = checkedCount - changed.Count - failed.Count(id => !changed.Contains(id));
+        return $"Видов в обработке: {views.Count}\nПроверено марок: {checkedCount}\nИзменено: {changed.Count}" +
+               (clearHighlight ? $"\nСнят красный цвет: {cleared}" : "") +
+               (alignElbows ? $"\nИсправлено перегибов: {_elbows}" : "") +
+               (resizeShelves ? $"\nСоздано типоразмеров: {_created}\nНе удалось подобрать полку: {_shelfFailures}" : "") +
                (compact ? $"\nПеремещено: {moved}   С помехами: {blocked}\nНе подходят для переноса: {excluded}" : "") +
-               $"\nБез изменений: {targets.Count - changed.Count - failed.Count}   Пропуски: {_skipped}" + Details();
+               $"\nБез изменений: {unchanged}   Пропуски: {_skipped}" + Details();
     }
 
     internal static bool HasShelf(IndependentTag tag, FamilySymbol symbol) =>
@@ -133,15 +171,12 @@ internal sealed class ExistingTagNormalizer
         return Scaled(parameter, symbol, scale) ? length / scale : length;
     }
 
-    private static double? MeasureLabel(Document doc, View view, IndependentTag tag, FamilySymbol symbol, string text, bool allowOblique = false)
+    private static double? MeasureLabel(Document doc, View view, IndependentTag tag, FamilySymbol symbol, string text)
     {
         var instance = Shelf(tag);
         var parameter = instance ?? Shelf(symbol);
         if (parameter == null || parameter.IsReadOnly || tag.TagOrientation != TagOrientation.Horizontal) return null;
         var frame = RevitViewAdapter.BuildViewFrame(view);
-        // A world-aligned Revit box projected onto an oblique view overstates the label width.
-        var right = view.RightDirection;
-        if (!allowOblique && Math.Max(Math.Abs(right.X), Math.Max(Math.Abs(right.Y), Math.Abs(right.Z))) < 0.999999) return null;
         using var probe = new SubTransaction(doc);
         probe.Start();
         try
@@ -187,6 +222,29 @@ internal sealed class ExistingTagNormalizer
         return null;
     }
 
+    private static double ResolveShelf(Document doc, View view, IndependentTag tag, FamilySymbol symbol,
+        string text, out double? measured)
+    {
+        measured = null;
+        var height = FontHeightMm(tag, symbol);
+        // The ADSK system/diameter family can include the host in the bounds even with no leader.
+        if (TagNormalization.IsSystemDiameterLabel(symbol.FamilyName, symbol.Name, text))
+            return TagNormalization.PlacementWidth(text, height, null);
+        if (DuctLength(tag, symbol, text, height) is double duct) return duct;
+        var right = view.RightDirection;
+        var oblique = Math.Max(Math.Abs(right.X), Math.Max(Math.Abs(right.Y), Math.Abs(right.Z))) < 0.999999;
+        if (!oblique)
+        {
+            try { measured = MeasureLabel(doc, view, tag, symbol, text); }
+            catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
+            catch (Autodesk.Revit.Exceptions.ApplicationException) { measured = null; }
+            catch (InvalidOperationException) { measured = null; }
+        }
+        if (symbol.Category?.BuiltInCategory == BuiltInCategory.OST_PipeTags)
+            measured = TagNormalization.PipeLabelWidth(text, height, measured);
+        return TagNormalization.LabelShelfMm(text, height, measured, oblique);
+    }
+
     internal static void FitPlacedShelf(Document doc, View view, IndependentTag tag, FamilySymbol symbol,
         Core.Models.TaggingRule rule)
     {
@@ -199,22 +257,15 @@ internal sealed class ExistingTagNormalizer
         if (byInstance && (instance == null || instance.IsReadOnly || instance.StorageType != StorageType.Double)) return;
         if (!byInstance && !HasShelf(tag, symbol)) return;
 
-        var height = Math.Max(rule.FontHeightMm, FontHeightMm(tag, symbol));
-        var ductLength = DuctLength(tag, symbol, text, height);
-        double? measured;
-        try { measured = ductLength.HasValue ? null : MeasureLabel(doc, view, tag, symbol, text, allowOblique: true); }
-        catch (Autodesk.Revit.Exceptions.RegenerationFailedException) { throw; }
-        catch (Autodesk.Revit.Exceptions.ApplicationException) { measured = null; }
-        catch (InvalidOperationException) { measured = null; }
-        var mm = ductLength ?? TagNormalization.PlacementWidth(text, height, measured);
+        var mm = ResolveShelf(doc, view, tag, symbol, text, out _);
         if (byInstance)
         {
             var target = UnitConvert.MmToFeet(mm * (rule.ShelfParameterIsModelUnits ? view.Scale : 1));
-            if ((instance!.AsDouble() < target || ductLength.HasValue && instance.AsDouble() > target + 1e-5) && !instance.Set(target))
-                throw new InvalidOperationException("Не удалось удлинить полку экземпляра.");
+            if (Math.Abs(instance!.AsDouble() - target) > 1e-5 && !instance.Set(target))
+                throw new InvalidOperationException("Не удалось изменить полку экземпляра.");
         }
         else if (ShelfWidthMm(tag, symbol, view.Scale) is double width &&
-                 (width < mm - 0.01 || ductLength.HasValue && width > mm + 0.01))
+                 Math.Abs(width - mm) > 0.01)
         {
             Resize(tag, symbol, mm, view.Scale, out _);
         }
@@ -226,17 +277,14 @@ internal sealed class ExistingTagNormalizer
         var text = tag.TagText;
         created = false;
         if (!HasShelf(tag, symbol)) return false;
-        var height = FontHeightMm(tag, symbol);
-        var ductLength = DuctLength(tag, symbol, text, height);
-        var mm = ductLength ?? _policy.TargetMm(text, height);
-        if (mm is not > 0) throw new InvalidOperationException("нет достоверного текста марки");
-        var measured = ductLength.HasValue ? null : MeasureLabel(doc, view, tag, symbol, text);
-        if (measured.HasValue) mm = TagNormalization.ShelfForWidth(measured.Value);
+        if (string.IsNullOrWhiteSpace(text) || text.Contains('?'))
+            throw new InvalidOperationException("нет достоверного текста марки");
+        var mm = ResolveShelf(doc, view, tag, symbol, text, out var measured);
         var head = tag.TagHeadPosition;
         var elbows = tag.GetTaggedReferences()
             .Where(x => tag.IsLeaderVisible(x) && tag.HasLeaderElbow(x))
             .Select(x => (Reference: x, Point: tag.GetLeaderElbow(x))).ToList();
-        if (!Resize(tag, symbol, mm.Value, view.Scale, out created)) return false;
+        if (!Resize(tag, symbol, mm, view.Scale, out created)) return false;
         doc.Regenerate();
         if (!tag.TagHeadPosition.IsAlmostEqualTo(head))
         {
@@ -249,7 +297,7 @@ internal sealed class ExistingTagNormalizer
             if (actual == null) throw new InvalidOperationException("после смены типа не найдена полка");
             var length = UnitConvert.FeetToMm(actual.AsDouble());
             if (Scaled(actual, (FamilySymbol)doc.GetElement(tag.GetTypeId()), view.Scale)) length /= view.Scale;
-            if (Math.Abs(length - mm.Value) > 0.01 || length + 0.001 < measured.Value + 1)
+            if (Math.Abs(length - mm) > 0.01 || length + 0.001 < measured.Value + 1)
                 throw new InvalidOperationException("Revit не сохранил нужную длину полки");
         }
         if (elbows.Any(e => !tag.HasLeaderElbow(e.Reference) ||

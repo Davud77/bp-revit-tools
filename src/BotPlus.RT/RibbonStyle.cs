@@ -72,6 +72,19 @@ internal static class RibbonStyle
                 d.DrawRoundedRectangle(paper,outline,new Rect(2,2,28,28),4,4);
                 Shape("M7,6 H25 V11 H22 V9 H13 L20,16 L13,23 H22 V21 H25 V26 H7 V23 L15,16 L7,9 Z",blue);
             }
+            else if(name=="BotPlusViewportTitle")
+            {
+                d.DrawRoundedRectangle(paper,outline,new Rect(2,12,28,17),2,2);
+                d.DrawRectangle(blue,outline,new Rect(8,2,16,6));
+                d.DrawLine(new Pen(green,2),new Point(16,15),new Point(16,26));
+                Shape("M11,20 L16,15 L21,20",null,new Pen(green,2));
+            }
+            else if (name == "BotPlusViewManager")
+            {
+                Shape("M2,4 H30 V26 H2 Z",paper);
+                Shape("M5,9 H27 M5,14 H16 M5,19 H13 M10,9 V23",null,new Pen(blue,1.7));
+                Shape("M15,14 H31 L25,21 V28 L21,30 V21 Z",green);
+            }
             else if (name == "BotPlusSheetStamp")
             {
                 Shape("M2,6 H30 V26 H2 Z",paper);

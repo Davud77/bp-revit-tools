@@ -8,7 +8,7 @@ internal sealed class PlacementSnapshot
 {
     private readonly Dictionary<string, string> _rules = new(StringComparer.Ordinal);
 
-    internal PlacementSnapshot(TaggingProfile profile, ViewCategoryKind kind)
+    internal PlacementSnapshot(TaggingProfile profile, ViewCategoryKind kind, string? viewBounds = null, string? sectionBounds = null)
     {
         var g = profile.Geometry;
         var shared = JsonSerializer.SerializeToNode(g)!.AsObject();
@@ -18,12 +18,21 @@ internal sealed class PlacementSnapshot
         shared.Remove(nameof(g.AxoLeaderAngleDegrees));
         shared.Remove(nameof(g.AxoLeaderLengthSheetMm));
         if (kind != ViewCategoryKind.Axonometric3D) shared.Remove(nameof(g.AxoLadderStepSheetMm));
-        if (kind != ViewCategoryKind.SectionOrDetail) shared.Remove(nameof(g.SectionVerticalStepSheetMm));
+        shared.Remove(nameof(g.CollisionBufferSheetMm));
+        shared.Remove(nameof(g.ExtensionStepSheetMm));
+        shared.Remove(nameof(g.MaxExtensionIterations));
+        shared.Remove(nameof(g.SectionVerticalStepSheetMm));
 
         foreach (var rule in profile.Rules.Where(r => r.IsEnabled))
         {
             var settings = JsonSerializer.SerializeToNode(rule)!.AsObject();
             settings.Remove(nameof(rule.Name));
+            settings[nameof(rule.CollisionBufferSheetMm)] = rule.CollisionBufferSheetMm ?? g.CollisionBufferSheetMm;
+            settings[nameof(rule.ExtensionStepSheetMm)] = rule.ExtensionStepSheetMm ?? g.ExtensionStepSheetMm;
+            settings[nameof(rule.MaxExtensionIterations)] = rule.MaxExtensionIterations ?? g.MaxExtensionIterations;
+            settings[nameof(rule.SectionVerticalStepSheetMm)] = rule.SectionVerticalStepSheetMm ?? g.SectionVerticalStepSheetMm;
+            if (kind != ViewCategoryKind.SectionOrDetail) settings.Remove(nameof(rule.SectionVerticalStepSheetMm));
+            if (kind != ViewCategoryKind.Axonometric3D) settings.Remove(nameof(rule.RespectSectionBox));
             settings[nameof(rule.ElbowLengthSheetMm)] = rule.HasLeader ? rule.ResolveElbowLength(g) : null;
             if (rule.HasLeader && kind != ViewCategoryKind.SectionOrDetail)
             {
@@ -35,7 +44,7 @@ internal sealed class PlacementSnapshot
             }
             _rules.Add(rule.Id, JsonSerializer.Serialize(new
             {
-                kind, shared, settings, profile.IncludeLinkedElements, profile.SkipAlreadyTaggedByAnyFamily,
+                kind, viewBounds, section = rule.RespectSectionBox ? sectionBounds : null, shared, settings, profile.IncludeLinkedElements, profile.SkipAlreadyTaggedByAnyFamily,
                 profile.SkipAlreadyTaggedBySameFamily, profile.CollisionHighlightColor
             }));
         }

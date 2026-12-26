@@ -13,8 +13,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="10"/>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="10"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="12"/>
             <RowDefinition Height="Auto"/>
@@ -53,64 +51,8 @@
             </Grid>
         </Border>
 
-        <!-- Profile geometry & view options -->
-        <Border x:Name="PlacementOptions" Grid.Row="2" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="12">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="10"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <WrapPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <CheckBox Content="Автоблокировка 3D-видов"
-                              IsChecked="{Binding AutoLock3DViews}"
-                              VerticalAlignment="Center" Margin="0,0,16,0"/>
-                    <CheckBox Content="Включать элементы из связей"
-                              IsChecked="{Binding IncludeLinkedElements}"
-                              VerticalAlignment="Center" Margin="0,0,16,0"/>
-                    <TextBlock Text="Уже маркированные:" Margin="0,0,6,0"/>
-                    <ComboBox SelectedIndex="{Binding SkipTaggedMode, Mode=TwoWay}" Width="245"
-                              ToolTip="Проверяются марки на обрабатываемом виде до запуска">
-                        <ComboBoxItem Content="Не пропускать"/>
-                        <ComboBoxItem Content="Пропускать с тем же семейством"/>
-                        <ComboBoxItem Content="Пропускать с любой маркой"/>
-                    </ComboBox>
-                </WrapPanel>
-
-                <WrapPanel Grid.Row="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="Угол выноски (°):" Margin="0,0,6,0"/>
-                    <TextBox Text="{Binding LeaderAngleDegrees}" Width="55" Margin="0,0,14,0"/>
-
-                    <TextBlock Text="Длина выноски L (мм):" Margin="0,0,6,0"/>
-                    <TextBox Text="{Binding LeaderLengthSheetMm}" Width="55" Margin="0,0,14,0"/>
-
-                    <TextBlock Text="Локоть (мм)" Margin="0,0,6,0"/>
-                    <TextBox x:Name="ProfileElbow" Text="{Binding SelectedProfile.Geometry.ElbowLengthSheetMm, ValidatesOnExceptions=True}" Width="50" Margin="0,0,14,0"
-                             ToolTip="Горизонтальный участок от края полки до перегиба, в мм на листе"/>
-
-                    <TextBlock Text="Буфер коллизий (мм):" Margin="0,0,6,0"/>
-                    <TextBox Text="{Binding CollisionBufferSheetMm}" Width="50" Margin="0,0,14,0"/>
-
-                    <TextBlock Text="Шаг удлинения ΔL (мм):" Margin="0,0,6,0"/>
-                    <TextBox Text="{Binding ExtensionStepSheetMm}" Width="50" Margin="0,0,14,0"/>
-
-                    <TextBlock Text="Макс. итераций N:" Margin="0,0,6,0"/>
-                    <TextBox Text="{Binding MaxExtensionIterations}" Width="45" Margin="0,0,14,0"/>
-
-                    <TextBlock Text="Шаг колонки узла Δ (мм):" Margin="0,0,6,0"/>
-                    <TextBox Text="{Binding SectionVerticalStepSheetMm}" Width="50" Margin="0,0,14,0"/>
-
-                    <TextBlock Text="Цвет коллизий:" Margin="0,0,6,0"/>
-                    <TextBox Text="{Binding CollisionColorHex}" Width="75" ToolTip="HEX RGB, например #FF4040"/>
-                    <Button Content="Снять красный цвет" Command="{Binding ClearHighlightCommand}" Margin="10,0,0,0" Padding="10,2"
-                            ToolTip="Снять красный цвет линий (#FF4040) у всех марок активного вида. Другие переопределения сохраняются."/>
-                </WrapPanel>
-            </Grid>
-        </Border>
-
         <!-- Main split: Rules list on left, Rule editor on right -->
-        <Grid Grid.Row="4">
+        <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="2*" MinWidth="380"/>
                 <ColumnDefinition Width="10"/>
@@ -146,7 +88,13 @@
                               SelectionMode="Single">
                         <DataGrid.Columns>
                             <DataGridCheckBoxColumn Header="Вкл" Binding="{Binding IsEnabled, UpdateSourceTrigger=PropertyChanged}" Width="48"/>
-                            <DataGridTextColumn Header="Приор." Binding="{Binding Priority}" Width="65"/>
+                            <DataGridTextColumn Header="Приоритет" Binding="{Binding Priority}" Width="88">
+                                <DataGridTextColumn.HeaderTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" ToolTip="Меньшее число — раньше размещение. При равных значениях — слева направо, затем сверху вниз. Несколько правил могут маркировать один элемент."/>
+                                    </DataTemplate>
+                                </DataGridTextColumn.HeaderTemplate>
+                            </DataGridTextColumn>
                             <DataGridTextColumn Header="Название" Binding="{Binding Name}" Width="*"/>
                         </DataGrid.Columns>
                     </DataGrid>
@@ -185,17 +133,44 @@
                                 <ColumnDefinition Width="160"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Мультикатегории (CSV):"/>
-                            <TextBox Grid.Column="1" Text="{Binding MultiCategoriesText}" ToolTip="Заполняется, если выбрано MultiCategory"/>
+                            <TextBlock Grid.Column="0" Text="Список категорий:"/>
+                            <TextBox Grid.Column="1" Text="{Binding MultiCategoriesText}" ToolTip="Для режима «Несколько категорий» введите названия через запятую, например «Трубы, Арматура трубопроводов»."/>
                         </Grid>
 
                         <Separator Margin="0,6"/>
-                        <WrapPanel Margin="0,2,0,8">
-                            <TextBlock Text="Локоть (мм)" Margin="0,0,8,0"/>
-                            <TextBox x:Name="RuleElbow" Text="{Binding ElbowLengthSheetMm, TargetNullValue='', ValidatesOnExceptions=True}" Width="52" Margin="0,0,8,0"
-                                     ToolTip="Миллиметры на листе. Оставьте пустым для значения из профиля"/>
-                            <TextBlock Text="Пусто — из профиля" Foreground="{DynamicResource BP.Muted}" Margin="0,0,16,0"/>
+                        <TextBlock Text="Выноска и размещение" FontWeight="SemiBold" Margin="0,2,0,6"/>
+                        <WrapPanel x:Name="RuleGeometry" ToolTip="Размеры на листе. Очистите поле, чтобы вернуть исходное значение профиля.">
+                            <StackPanel Margin="0,0,14,7">
+                                <TextBlock Text="Угол выноски (°)" Margin="0,0,0,3"/>
+                                <TextBox x:Name="RuleLeaderAngleDegrees" Text="{Binding LeaderAngleDegrees, TargetNullValue='', ValidatesOnExceptions=True}" MinWidth="82"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,14,7">
+                                <TextBlock Text="Длина выноски (мм)" Margin="0,0,0,3"/>
+                                <TextBox x:Name="RuleLeaderLengthSheetMm" Text="{Binding LeaderLengthSheetMm, TargetNullValue='', ValidatesOnExceptions=True}" MinWidth="82"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,14,7">
+                                <TextBlock Text="Локоть (мм)" Margin="0,0,0,3"/>
+                                <TextBox x:Name="RuleElbow" Text="{Binding ElbowLengthSheetMm, TargetNullValue='', ValidatesOnExceptions=True}" MinWidth="82"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,14,7">
+                                <TextBlock Text="Зазор (мм)" Margin="0,0,0,3"/>
+                                <TextBox x:Name="RuleCollisionBufferSheetMm" Text="{Binding CollisionBufferSheetMm, TargetNullValue='', ValidatesOnExceptions=True}" MinWidth="82"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,14,7">
+                                <TextBlock Text="Шаг удлинения (мм)" Margin="0,0,0,3"/>
+                                <TextBox x:Name="RuleExtensionStepSheetMm" Text="{Binding ExtensionStepSheetMm, TargetNullValue='', ValidatesOnExceptions=True}" MinWidth="82"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,14,7">
+                                <TextBlock Text="Число удлинений" Margin="0,0,0,3"/>
+                                <TextBox x:Name="RuleMaxExtensionIterations" Text="{Binding MaxExtensionIterations, TargetNullValue='', ValidatesOnExceptions=True}" MinWidth="82"/>
+                            </StackPanel>
+                            <StackPanel Margin="0,0,14,7">
+                                <TextBlock Text="Шаг колонки узла (мм)" Margin="0,0,0,3"/>
+                                <TextBox x:Name="RuleSectionVerticalStepSheetMm" Text="{Binding SectionVerticalStepSheetMm, TargetNullValue='', ValidatesOnExceptions=True}" MinWidth="82"/>
+                            </StackPanel>
                         </WrapPanel>
+                        <CheckBox Content="Учитывать границы 3D" IsChecked="{Binding RespectSectionBox}" Margin="0,0,0,8"
+                                  ToolTip="На 3D-виде брать только видимую часть элемента и размещать марку внутри проекции секущего объёма. Обычная обрезка вида действует независимо."/>
                         <CheckBox Content="Объединять несколько элементов в одну марку с выносками" IsChecked="{Binding CombineTags}"
                                   ToolTip="Объединяются близкие элементы с одинаковым ключом. Параметр и радиус задаются ниже в разделе «Группировка»." Margin="0,0,0,8"/>
                         <TextBlock Text="Семейство и типоразмеры марки" FontWeight="SemiBold" Margin="0,0,0,6"/>
@@ -228,9 +203,9 @@
                                 <ColumnDefinition Width="8"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Направленные (Л / П):"/>
-                            <ComboBox Grid.Column="1" IsEditable="True" IsTextSearchEnabled="False" ItemsSource="{Binding AvailableTypes}" Text="{Binding TagTypeLeft, UpdateSourceTrigger=PropertyChanged}" ToolTip="SymbolLeft (типоразмер для выноса влево)"/>
-                            <ComboBox Grid.Column="3" IsEditable="True" IsTextSearchEnabled="False" ItemsSource="{Binding AvailableTypes}" Text="{Binding TagTypeRight, UpdateSourceTrigger=PropertyChanged}" ToolTip="SymbolRight (типоразмер для выноса вправо)"/>
+                            <TextBlock Grid.Column="0" Text="Тип слева / справа:"/>
+                            <ComboBox Grid.Column="1" IsEditable="True" IsTextSearchEnabled="False" ItemsSource="{Binding AvailableTypes}" Text="{Binding TagTypeLeft, UpdateSourceTrigger=PropertyChanged}" ToolTip="Тип марки слева от элемента"/>
+                            <ComboBox Grid.Column="3" IsEditable="True" IsTextSearchEnabled="False" ItemsSource="{Binding AvailableTypes}" Text="{Binding TagTypeRight, UpdateSourceTrigger=PropertyChanged}" ToolTip="Тип марки справа от элемента"/>
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -240,9 +215,9 @@
                                 <ColumnDefinition Width="8"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <CheckBox Grid.Column="0" Content="С выноской и полкой" IsChecked="{Binding HasLeader}" VerticalAlignment="Center"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.LeaderEndModes}" SelectedItem="{Binding LeaderEndCondition}" ToolTip="Конец выноски (Attached / Free)"/>
-                            <ComboBox Grid.Column="3" ItemsSource="{x:Static vm:MainViewModel.OrientationModes}" SelectedItem="{Binding LeaderlessOrientation}" ToolTip="Ориентация без полки (в контуре)"/>
+                            <CheckBox Grid.Column="0" Content="Выноска с полкой" IsChecked="{Binding HasLeader}" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.LeaderEndModes}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding LeaderEndCondition}" ToolTip="Способ привязки конца выноски к элементу"/>
+                            <ComboBox Grid.Column="3" ItemsSource="{x:Static vm:MainViewModel.OrientationModes}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding LeaderlessOrientation}" ToolTip="Ориентация марки без выноски"/>
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -279,8 +254,8 @@
                                 <ColumnDefinition Width="160"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Обязат. параметры (:э / :т):"/>
-                            <TextBox Grid.Column="1" Text="{Binding RequiredParametersText}" ToolTip="Пример: Имя системы:э, ADSK_Марка:т, Размер"/>
+                            <TextBlock Grid.Column="0" Text="Обязательные поля:"/>
+                            <TextBox Grid.Column="1" Text="{Binding RequiredParametersText}" ToolTip="Добавьте :э для параметра экземпляра или :т для параметра типа. Без суффикса проверяются оба."/>
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -291,8 +266,8 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Фильтр семейства / типа:"/>
-                            <TextBox Grid.Column="1" Text="{Binding FamilyNamePattern}" ToolTip="Подстрока или Regex имени семейства"/>
-                            <TextBox Grid.Column="3" Text="{Binding TypeNamePattern}" ToolTip="Подстрока или Regex имени типа"/>
+                            <TextBox Grid.Column="1" Text="{Binding FamilyNamePattern}" ToolTip="Часть названия или регулярное выражение для поиска по имени семейства"/>
+                            <TextBox Grid.Column="3" Text="{Binding TypeNamePattern}" ToolTip="Часть названия или регулярное выражение для поиска по имени типа"/>
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -314,9 +289,8 @@
                                 <ColumnDefinition Width="8"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Участки / Выноска (мм):"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.SegmentOrientations}" SelectedItem="{Binding SegmentOrientation}" ToolTip="VerticalOnly — только вертикальные стояки"/>
-                            <TextBox Grid.Column="3" Text="{Binding LeaderLengthSheetMm, TargetNullValue=''}" ToolTip="Переопределение длины выноски (мм на листе), пусто = из профиля"/>
+                            <TextBlock Grid.Column="0" Text="Участки:"/>
+                            <ComboBox Grid.Column="1" Grid.ColumnSpan="3" ItemsSource="{x:Static vm:MainViewModel.SegmentOrientations}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding SegmentOrientation}" ToolTip="Направление участков труб и воздуховодов"/>
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -325,7 +299,7 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Вложенные семейства:"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.NestedModes}" SelectedItem="{Binding NestedMode}"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.NestedModes}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding NestedMode}"/>
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -335,9 +309,9 @@
                                 <ColumnDefinition Width="8"/>
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Стены / Полы:"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.WallKinds}" SelectedItem="{Binding WallKind}"/>
-                            <ComboBox Grid.Column="3" ItemsSource="{x:Static vm:MainViewModel.FloorFunctions}" SelectedItem="{Binding FloorFunction}"/>
+                            <TextBlock Grid.Column="0" Text="Стены / перекрытия:"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.WallKinds}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding WallKind}"/>
+                            <ComboBox Grid.Column="3" ItemsSource="{x:Static vm:MainViewModel.FloorFunctions}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding FloorFunction}"/>
                         </Grid>
 
                         <Separator Margin="0,6"/>
@@ -349,7 +323,7 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="Режим группировки:"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.DeduplicationModes}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding DeduplicationMode}"/>
+                            <ComboBox Grid.Column="1" ItemsSource="{x:Static vm:MainViewModel.DeduplicationModes}" DisplayMemberPath="Value" SelectedValuePath="Key" SelectedValue="{Binding DeduplicationMode}" ToolTip="Режим от коллектора работает для труб. Минимальная длина участка не применяется. На переходах маркируются обе стороны."/>
                         </Grid>
 
                         <Grid Margin="0,0,0,6">
@@ -373,28 +347,49 @@
         </Grid>
 
         <!-- Footer execution buttons -->
-        <Border Grid.Row="6" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="12">
+        <Border Grid.Row="4" Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}" BorderThickness="1" CornerRadius="6" Padding="12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock Text="{Binding TargetLabel}" ToolTip="{Binding TargetLabel}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-                    <TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" MaxHeight="52" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" Foreground="{DynamicResource BP.Muted}" TextWrapping="Wrap"/>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                    <WrapPanel VerticalAlignment="Center">
+                        <CheckBox Content="Автоблокировка 3D-видов"
+                                  IsChecked="{Binding AutoLock3DViews}"
+                                  VerticalAlignment="Center" Margin="0,0,16,0"/>
+                        <CheckBox Content="Включать элементы из связей"
+                                  IsChecked="{Binding IncludeLinkedElements}"
+                                  VerticalAlignment="Center" Margin="0,0,16,0"/>
+                        <TextBlock Text="Уже маркированные:" Margin="0,0,6,0"/>
+                        <ComboBox SelectedIndex="{Binding SkipTaggedMode, Mode=TwoWay}" Width="245"
+                                  ToolTip="Проверяются марки на обрабатываемом виде до запуска">
+                            <ComboBoxItem Content="Не пропускать"/>
+                            <ComboBoxItem Content="Пропускать с тем же семейством"/>
+                            <ComboBoxItem Content="Пропускать с любой маркой"/>
+                        </ComboBox>
+                        <TextBlock Text="Цвет пересечений:" Margin="12,0,6,0"/>
+                        <TextBox Text="{Binding CollisionColorHex}" Width="75" ToolTip="Код цвета, например #FF4040"/>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding Status}" ToolTip="{Binding Status}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource BP.Muted}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Status}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="Закрыть"
-                            Width="100"
-                            Height="34"
-                            Margin="0,0,10,0"
-                            Click="CloseClick"
-                            BorderBrush="{DynamicResource BP.Border}"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button Content="{Binding SelectedViewsButtonText}"
                             Height="34"
                             Padding="14,0"
                             Margin="0,0,10,0"
                             Command="{Binding RunSelectedViewsCommand}"
+                            ToolTip="Выберите несколько видов в диспетчере проекта или видовые экраны на листе."
                             FontWeight="SemiBold"/>
                     <Button x:Name="RunActive" Content="На активном виде"
                             Height="34"

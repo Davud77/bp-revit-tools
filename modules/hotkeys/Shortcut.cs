@@ -12,12 +12,15 @@ internal readonly record struct Shortcut(ShortcutModifiers Modifiers, string Key
     const string English = "QWERTYUIOP[]ASDFGHJKL;'ZXCVBNM,.`";
     const string Russian = "ЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮЁ";
 
-    internal bool IsSequence => Modifiers == ShortcutModifiers.None && Keys.Length >= 2 && !IsFunctionKey(Keys);
+    internal const char Space = '␣';
+    internal bool IsSequence => Modifiers == ShortcutModifiers.None && !IsFunctionKey(Keys);
 
     internal static bool TryParse(string? text, out Shortcut result)
     {
         result = default;
-        string remainder = (text ?? "").Trim().ToUpperInvariant();
+        string remainder = (text ?? "").ToUpperInvariant();
+        if (remainder.EndsWith("+ ", StringComparison.Ordinal)) remainder = remainder[..^1] + Space;
+        if (remainder.Contains('+')) remainder = remainder.Trim();
         var modifiers = ShortcutModifiers.None;
         while (remainder.IndexOf('+') is int split and > 0)
         {
@@ -33,16 +36,18 @@ internal readonly record struct Shortcut(ShortcutModifiers Modifiers, string Key
             remainder = remainder[(split + 1)..].Trim();
         }
         if (remainder.StartsWith("FN", StringComparison.Ordinal)) remainder = "F" + remainder[2..];
-        var keys = string.Concat(remainder.Select(ToEnglish));
+        if (remainder == "ПРОБЕЛ" || modifiers != ShortcutModifiers.None && remainder == "SPACE")
+            remainder = Space.ToString();
+        var keys = string.Concat(remainder.Replace(' ', Space).Select(ToEnglish));
         bool valid = IsFunctionKey(keys) || (modifiers == ShortcutModifiers.None
-            ? keys.Length is >= 2 and <= 5 && keys.All(IsSequenceKey)
+            ? keys == "␣" || keys.Length is >= 2 and <= 5 && keys.All(IsSequenceKey)
             : keys.Length == 1 && IsChordKey(keys[0]));
         if (!valid) return false;
         result = new(modifiers, keys);
         return true;
     }
 
-    internal static bool IsSequenceKey(char key) => char.IsAsciiLetterUpper(key) || char.IsAsciiDigit(key) ||
+    internal static bool IsSequenceKey(char key) => key == Space || char.IsAsciiLetterUpper(key) || char.IsAsciiDigit(key) ||
         English.Contains(key) || key is '-' or '=' or '/' or '\\';
     internal static bool IsChordKey(char key) => IsSequenceKey(key) || key == '+';
     internal static char ToEnglish(char key) => Russian.IndexOf(key) is int i and >= 0 ? English[i] : key;
@@ -53,6 +58,7 @@ internal readonly record struct Shortcut(ShortcutModifiers Modifiers, string Key
 
     internal static string NativeRussian(string display)
     {
+        if (display.Contains(' ') && TryParse(display, out var shortcut)) return shortcut.RussianText;
         int separator = display.LastIndexOf('+');
         string keys = display[(separator + 1)..];
         if (keys.Length is < 1 or > 5 || !keys.All(IsSequenceKey) || IsFunctionKey(keys) ||

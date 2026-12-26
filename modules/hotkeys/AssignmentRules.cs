@@ -27,6 +27,15 @@ internal sealed class AssignmentRules
             if (key == item.Key && item.Command.Id != commandId)
                 return $"Это сочетание используется в Revit командой «{item.Command.Title}».";
         if (!key.IsSequence || stock.Any(item => item.Key == key && item.Command.Id == commandId)) return null;
+        // Only intercept a shared first letter when all its native continuations can be replayed.
+        if (key.Keys.Contains(Shortcut.Space))
+        {
+            var aliases = RussianNativeSequences().Select(alias => alias.Keys).ToHashSet();
+            if (stock.Where(item => item.Key.IsSequence && item.Key.Keys[0] == key.Keys[0])
+                .All(item => aliases.Contains(item.Key.ToString()) &&
+                    !item.Key.Keys.StartsWith(key.Keys, StringComparison.Ordinal) &&
+                    !key.Keys.StartsWith(item.Key.Keys, StringComparison.Ordinal))) return null;
+        }
         foreach (var item in stock)
             if (item.Key.IsSequence && item.Key.Keys[0] == key.Keys[0])
                 return $"Выберите другое начало или добавьте модификатор. В Revit есть последовательность «{item.Key}».";
@@ -36,10 +45,17 @@ internal sealed class AssignmentRules
     internal HashSet<Shortcut> EnglishSequencesAlreadyAssigned(IEnumerable<ShortcutBinding> bindings)
     {
         var result = new HashSet<Shortcut>();
+        var shared = new HashSet<char>();
         foreach (var binding in bindings)
-            if (Shortcut.TryParse(binding.Keys, out var shortcut) && shortcut.IsSequence &&
-                stock.Any(item => item.Key == shortcut && item.Command.Id == binding.CommandId))
+        {
+            if (!binding.Enabled || !Shortcut.TryParse(binding.Keys, out var shortcut) || !shortcut.IsSequence) continue;
+            if (stock.Any(item => item.Key == shortcut && item.Command.Id == binding.CommandId))
                 result.Add(shortcut);
+            else if (shortcut.Keys.Contains(Shortcut.Space))
+                shared.Add(shortcut.Keys[0]);
+        }
+        // Revit will not receive the initial letter of a custom sequence such as D␣.
+        result.RemoveWhere(key => shared.Contains(key.Keys[0]));
         return result;
     }
 

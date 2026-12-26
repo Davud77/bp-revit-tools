@@ -10,8 +10,9 @@ using TextBox = System.Windows.Controls.TextBox;
 
 namespace BotPlus.Eom;
 
-internal sealed class PlacementHeightWindow : Window
+internal sealed class PlacementHeightWindow : IDisposable
 {
+    readonly FloatingToolbar toolbar;
     readonly IntPtr owner;
     IntPtr previousFocus;
 
@@ -20,16 +21,6 @@ internal sealed class PlacementHeightWindow : Window
     PlacementHeightWindow(IntPtr owner, int left, int top, double? defaultHeight, Func<double, double?> elevation)
     {
         this.owner = owner;
-        Title = FloatingToolbar.Title;
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        SizeToContent = SizeToContent.WidthAndHeight;
-        ShowActivated = false;
-        ShowInTaskbar = false;
-        new WindowInteropHelper(this).Owner = owner;
-        BotPlusTheme.Apply(this);
-
         var height = new TextBox { Width = 68, VerticalContentAlignment = VerticalAlignment.Center };
         const string fieldName = "Высота от уровня вида, мм";
         AutomationProperties.SetName(height, fieldName);
@@ -48,11 +39,11 @@ internal sealed class PlacementHeightWindow : Window
         content.Children.Add(mode);
         content.Children.Add(new TextBlock { Text = "H=", Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
         content.Children.Add(field);
-        Content = FloatingToolbar.Layout(content, () =>
+        toolbar = new FloatingToolbar(owner, FloatingToolbar.Context.Command, content, () =>
         {
-            Close();
+            toolbar!.Suspend(true);
             ReturnRevitFocus();
-        });
+        }, left, top, RememberRevitFocus);
 
         void ReadInput()
         {
@@ -76,14 +67,9 @@ internal sealed class PlacementHeightWindow : Window
             ReturnRevitFocus();
         };
         ReadInput();
-
-        SourceInitialized += (_, _) =>
-        {
-            var handle = new WindowInteropHelper(this).Handle;
-            SetWindowPos(handle, IntPtr.Zero, left, top, 0, 0, 0x0015); // без изменения размера, Z-порядка и активации
-            HwndSource.FromHwnd(handle)?.AddHook(RememberRevitFocus);
-        };
     }
+
+    public void Dispose() => toolbar.Dispose();
 
     void ReturnRevitFocus()
     {
@@ -99,9 +85,7 @@ internal sealed class PlacementHeightWindow : Window
         {
             var bounds = view.GetWindowRectangle();
             if (bounds.Right <= bounds.Left || bounds.Bottom <= bounds.Top) return null;
-            var window = new PlacementHeightWindow(ui.Application.MainWindowHandle, bounds.Left, bounds.Top, defaultHeight, elevation);
-            window.Show();
-            return window;
+            return new PlacementHeightWindow(ui.Application.MainWindowHandle, bounds.Left, bounds.Top, defaultHeight, elevation);
         }
     }
 
@@ -112,7 +96,6 @@ internal sealed class PlacementHeightWindow : Window
         return IntPtr.Zero;
     }
 
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] static extern IntPtr GetFocus();
     [DllImport("user32.dll")] static extern IntPtr SetActiveWindow(IntPtr hwnd);
     [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr hwnd);

@@ -120,7 +120,44 @@ public sealed class ProfileSerializer
                         string.Equals(r.Id, defRule.Id, StringComparison.OrdinalIgnoreCase));
                     if (idx >= 0)
                     {
-                        if (store.SchemaVersion < 21 && existingProfile.Id == "axo-ov-vent" && defRule.Id == "axo-vent-equip")
+                        if (store.SchemaVersion < 24 && existingProfile.Id == "axo-ov-vent")
+                            UpgradeVentilation(existingProfile.Rules[idx], defRule);
+
+                        if (store.SchemaVersion < 23 && existingProfile.Id == "plan-vk-water" &&
+                            defRule.Id == "vk-water-plan-horiz-pipes" &&
+                            existingProfile.Rules[idx].DeduplicationMode == DeduplicationMode.MultiLeaderGroup)
+                            existingProfile.Rules[idx].DeduplicationMode = DeduplicationMode.CollectorBranches;
+
+                        if (store.SchemaVersion < 22 && existingProfile.Id == "plan-vk-water")
+                        {
+                            var old = existingProfile.Rules[idx];
+                            var filter = old.FilterConditions;
+                            if (defRule.Id == "vk-water-plan-uvp" && old.Category == "OST_PipeAccessory" &&
+                                filter.FamilyNamePattern?.StartsWith("УВП|Счетчик|Счётчик|Узел|Водомер|") == true)
+                            {
+                                old.Name = defRule.Name;
+                                old.Category = defRule.Category;
+                                old.FilterConditions = defRule.FilterConditions;
+                                old.TagFamilyName = defRule.TagFamilyName;
+                                old.TagTypeName = defRule.TagTypeName;
+                                old.TextPreviewParameters = defRule.TextPreviewParameters;
+                            }
+                            if (defRule.Id == "vk-water-plan-horiz-pipes" && old.Name == "Магистрали и поэтажные подводки (от 1.4 м, группировка параллельных)")
+                                old.Name = defRule.Name;
+                            if (defRule.Id == "vk-water-plan-equip" && string.IsNullOrWhiteSpace(filter.FamilyNamePattern))
+                            {
+                                filter.FamilyNamePattern = defRule.FilterConditions.FamilyNamePattern;
+                                filter.FamilyMatchMode = FilterMatchMode.Regex;
+                            }
+                            if (defRule.Id == "vk-water-plan-risers" && filter.MinSegmentLengthMm == 800 &&
+                                old.DeduplicationMode == DeduplicationMode.EveryElement)
+                            {
+                                old.DeduplicationMode = defRule.DeduplicationMode;
+                                old.GroupingParameterName = defRule.GroupingParameterName;
+                                filter.MinSegmentLengthMm = defRule.FilterConditions.MinSegmentLengthMm;
+                            }
+                        }
+                        else if (store.SchemaVersion < 21 && existingProfile.Id == "axo-ov-vent" && defRule.Id == "axo-vent-equip")
                         {
                             var old = existingProfile.Rules[idx];
                             if (old.FilterConditions.FamilyNamePattern == DefaultProfilesFactory.VentEquipmentRegex)
@@ -185,6 +222,40 @@ public sealed class ProfileSerializer
         }
 
         store.SchemaVersion = DefaultProfilesFactory.CurrentSchemaVersion;
+    }
+
+    private static void UpgradeVentilation(TaggingRule rule, TaggingRule defaults)
+    {
+        if (rule.Id == "axo-vent-equip" &&
+            rule.TagFamilyName == "ADSK_M_Оборудование_Отопительный прибор|ADSK_M_Оборудование" &&
+            rule.TagTypeName == "ADSK_Марка в рамке_20|ADSK_Марка_20")
+        {
+            rule.TagFamilyName = defaults.TagFamilyName;
+            rule.TagTypeName = defaults.TagTypeName;
+            if (rule.Name == "Оборудование вентиляции · ADSK_Марка в рамке") rule.Name = defaults.Name;
+            return;
+        }
+
+        if (rule.TagFamilyName != defaults.TagFamilyName) return;
+        if (rule.Id == "axo-vent-branches" && rule.FilterConditions.MinSegmentLengthMm == 1000)
+            rule.FilterConditions.MinSegmentLengthMm = defaults.FilterConditions.MinSegmentLengthMm;
+
+        string oldParameter;
+        if (rule.Id == "axo-vent-acc" && rule.TagTypeName == "ADSK_Наименование_85")
+        {
+            rule.TagTypeName = defaults.TagTypeName;
+            if (rule.Name == "Клапаны КПУ / КЛАБ / дроссели (автоподбор до 85 мм)") rule.Name = defaults.Name;
+            oldParameter = "ADSK_Наименование|ADSK_Наименование краткое|ADSK_Марка";
+        }
+        else if (rule.Id == "axo-vent-terminals" && rule.TagTypeName == defaults.TagTypeName)
+            oldParameter = "ADSK_Наименование краткое|ADSK_Марка";
+        else return;
+
+        if (rule.TextPreviewParameters.SequenceEqual([oldParameter]))
+            rule.TextPreviewParameters = defaults.TextPreviewParameters;
+        if (rule.FilterConditions.RequiredParameters is [{ Scope: ParameterScope.InstanceOrType,
+            MustBeEmpty: false, ParameterName: var name, ExpectedValue: null or "" }] && name == oldParameter)
+            rule.FilterConditions.RequiredParameters = defaults.FilterConditions.RequiredParameters;
     }
 
     public void SaveStore(ProfileConfigurationStore store, string? filePath = null)

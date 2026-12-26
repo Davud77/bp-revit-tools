@@ -98,6 +98,17 @@ internal static class Program
         try
         {
             string path = Path.Combine(root.FullName, "options.json");
+            File.WriteAllText(path, """{"Setup":"По умолчанию","Version":"Из набора","Merge":"Из набора","Background":true}""");
+            var migrated = SheetExportSettings.Read(path);
+            if (!migrated.Background || migrated.Setup != SheetExportSettings.DefaultDwgSetup ||
+                migrated.Version != "2018" || migrated.Merge != "Объединить" ||
+                migrated.ForProject([]).Setup != SheetExportSettings.Standard ||
+                migrated.ForProject([SheetExportSettings.DefaultDwgSetup]).Setup != SheetExportSettings.DefaultDwgSetup)
+                throw new Exception("DWG defaults and project fallback");
+            (migrated with { Setup = SheetExportSettings.Standard, Version = SheetExportSettings.Inherit,
+                Merge = SheetExportSettings.Inherit }).Save(path);
+            if (SheetExportSettings.Read(path).Setup != SheetExportSettings.Standard)
+                throw new Exception("DWG user override");
             var settings = new SheetExportSettings { Background = true, Paper = "ISO_A3", Setup = "ADSK", Version = "2013",
                 Groups = ["Коллекция", SheetExportSettings.Section, "Основная надпись"], CombinedName = "ИОС4.pdf" };
             settings.Save(path);
@@ -354,11 +365,13 @@ internal static class Program
                 if (check.IsChecked != true) throw new Exception("Header selection");
                 foreach (var pdf in new[] {true, false})
                 {
-                    var dialog = new ExportOptionsWindow(new(), pdf, ["ADSK"]) { Owner = window, ShowActivated = false };
+                    var dialog = new ExportOptionsWindow(new(), pdf, ["ADSK",SheetExportSettings.DefaultDwgSetup]) { Owner = window, ShowActivated = false };
                     dialog.ContentRendered += (_, _) =>
                     {
                         if (pdf) Find<CheckBox>(dialog).Single(b => Equals(b.Content, "Экспорт в фоновом режиме")).IsChecked = true;
-                        else Find<ComboBox>(dialog).First().SelectedItem = "ADSK";
+                        else if (!Find<ComboBox>(dialog).Select(c => c.SelectedItem).SequenceEqual(new object[] {
+                            "ADSK_Все категории_Цвет как в проекте_2013", "2018", "Из набора", "Из набора",
+                            "Из набора", "Объединить", "Из набора" })) throw new Exception("DWG dialog defaults");
                         dialog.UpdateLayout();
                         if (args.Length > 0)
                         {
@@ -372,7 +385,7 @@ internal static class Program
                         }
                         Find<Button>(dialog).First(b => Equals(b.Content, "Сохранить")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     };
-                    if (dialog.ShowDialog() != true || (pdf ? !dialog.Settings.Background : dialog.Settings.Setup != "ADSK"))
+                    if (dialog.ShowDialog() != true || (pdf ? !dialog.Settings.Background : dialog.Settings.Setup != SheetExportSettings.DefaultDwgSetup))
                         throw new Exception("Options dialog");
                 }
             }

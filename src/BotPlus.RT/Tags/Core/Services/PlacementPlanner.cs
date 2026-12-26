@@ -99,17 +99,20 @@ public sealed class PlacementPlanner
                         PlacementSector.LeftDown
                     }));
 
-        var maxIter = Math.Max(0, settings.MaxExtensionIterations);
+        var maxIter = Math.Max(0, group.Rule.MaxExtensionIterations ?? settings.MaxExtensionIterations);
 
         var anchorsToTry = BuildAnchorOrder(group);
         var anglesToTry = viewKind == ViewCategoryKind.Plan
             ? BuildPlanAngleVariations(baseAngle)
             : new[] { baseAngle, 45.0 }.Distinct().ToArray();
 
+        if (viewKind == ViewCategoryKind.Plan && group.BranchAnchors.Count > 0)
+            anglesToTry = anglesToTry.Concat(new[] { 15d, 26, 38, 51, 65, 78, 84 }).Distinct().ToArray();
+
         // First try compact leaders at midpoint and slide positions along linear elements before stretching out
         for (var iter = 0; iter <= maxIter; iter++)
         {
-            var leaderLengthFeet = frame.SheetMmToModelFeet(baseLengthMm + iter * settings.ExtensionStepSheetMm);
+            var leaderLengthFeet = frame.SheetMmToModelFeet(baseLengthMm + iter * (group.Rule.ExtensionStepSheetMm ?? settings.ExtensionStepSheetMm));
 
             for (var slideIdx = 0; slideIdx < anchorsToTry.Count; slideIdx++)
             {
@@ -140,6 +143,8 @@ public sealed class PlacementPlanner
     }
 
     private static Vec2 GetEffectiveAnchor(TagTargetGroup group) =>
+        group.SharedAnchors.Count > 0 ? group.SharedAnchors[0] :
+        group.BranchAnchors.Count > 0 ? group.BranchAnchors[0] :
         group.Rule.AnchorAtTerminalEnd && group.PrimaryElement.ScreenTerminalEndPoint.HasValue
             ? group.PrimaryElement.ScreenTerminalEndPoint.Value
             : group.PrimaryElement.ScreenAnchorPoint;
@@ -148,6 +153,8 @@ public sealed class PlacementPlanner
     {
         var anchor = GetEffectiveAnchor(group);
         var list = new List<Vec2> { anchor };
+        if (group.SharedAnchors.Count > 0) return group.SharedAnchors.ToList();
+        if (group.BranchAnchors.Count > 0) return group.BranchAnchors.ToList();
         if (group.Rule.AnchorAtTerminalEnd)
         {
             return list;
@@ -193,7 +200,6 @@ public sealed class PlacementPlanner
 
         var centerX = nodeBoundsScreen.Center.X;
         var colOffsetFeet = frame.SheetMmToModelFeet(settings.SectionColumnOffsetSheetMm);
-        var stepYFeet = frame.SheetMmToModelFeet(settings.SectionVerticalStepSheetMm);
 
         var leftGroups = groups
             .Where(g => !g.Rule.HasLeader || g.PrimaryElement.ScreenAnchorPoint.X < centerX)
@@ -205,8 +211,8 @@ public sealed class PlacementPlanner
             .OrderByDescending(g => g.PrimaryElement.ScreenAnchorPoint.Y)
             .ToList();
 
-        AssignColumnCandidates(leftGroups, isLeft: true, nodeBoundsScreen.MinX - colOffsetFeet, stepYFeet, frame, settings, result);
-        AssignColumnCandidates(rightGroups, isLeft: false, nodeBoundsScreen.MaxX + colOffsetFeet, stepYFeet, frame, settings, result);
+        AssignColumnCandidates(leftGroups, isLeft: true, nodeBoundsScreen.MinX - colOffsetFeet, frame, settings, result);
+        AssignColumnCandidates(rightGroups, isLeft: false, nodeBoundsScreen.MaxX + colOffsetFeet, frame, settings, result);
 
         return result;
     }
@@ -258,7 +264,6 @@ public sealed class PlacementPlanner
         List<TagTargetGroup> sideGroups,
         bool isLeft,
         double columnEdgeX,
-        double stepYFeet,
         ViewCoordinateFrame frame,
         ProfileGeometrySettings settings,
         Dictionary<TagTargetGroup, List<PlacementCandidate>> output)
@@ -286,8 +291,9 @@ public sealed class PlacementPlanner
 
             // Maintain top-to-bottom monotonic spacing with minimum step Δ so leaders never cross
             var desiredY = anchor.Y;
+            var stepYFeet = frame.SheetMmToModelFeet(group.Rule.SectionVerticalStepSheetMm ?? settings.SectionVerticalStepSheetMm);
             var spacing = Math.Max(stepYFeet, (previousHeight + tagHeightFeet) / 2 +
-                frame.SheetMmToModelFeet(settings.CollisionBufferSheetMm));
+                frame.SheetMmToModelFeet(group.Rule.CollisionBufferSheetMm ?? settings.CollisionBufferSheetMm));
             previousHeight = tagHeightFeet;
             if (previousRowY.HasValue && desiredY > previousRowY.Value - spacing)
             {
@@ -296,11 +302,11 @@ public sealed class PlacementPlanner
             previousRowY = desiredY;
 
             var candidates = new List<PlacementCandidate>();
-            var maxIter = Math.Max(0, settings.MaxExtensionIterations);
+            var maxIter = Math.Max(0, group.Rule.MaxExtensionIterations ?? settings.MaxExtensionIterations);
 
             for (var iter = 0; iter <= maxIter; iter++)
             {
-                var extraX = frame.SheetMmToModelFeet(iter * settings.ExtensionStepSheetMm);
+                var extraX = frame.SheetMmToModelFeet(iter * (group.Rule.ExtensionStepSheetMm ?? settings.ExtensionStepSheetMm));
                 var elbowX = isLeft ? columnEdgeX - extraX : columnEdgeX + extraX;
                 var elbow = new Vec2(elbowX, desiredY);
                 var headCenterX = isLeft ? elbowX - shelfWidthFeet * 0.5 : elbowX + shelfWidthFeet * 0.5;

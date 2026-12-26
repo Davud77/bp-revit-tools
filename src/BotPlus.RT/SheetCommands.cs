@@ -107,9 +107,10 @@ internal static class SheetCommands
             if (window.OpenId is long id) ui.RequestViewChange((ViewSheet)doc.GetElement(new ElementId(id)));
             if (export)
             {
-                var jobs = SheetJob.Plan(window.Output, window.Formats, window.Settings)
-                    .OrderBy(j => j.Pdf && window.Settings.Background);
-                new ExportBatch(app, doc, window.Folder, window.Settings, new Queue<SheetJob>(jobs)).Start();
+                var settings = window.ProjectSettings;
+                var jobs = SheetJob.Plan(window.Output, window.Formats, settings)
+                    .OrderBy(j => j.Pdf && settings.Background);
+                new ExportBatch(app, doc, window.Folder, settings, new Queue<SheetJob>(jobs)).Start();
             }
             return Result.Succeeded;
         }

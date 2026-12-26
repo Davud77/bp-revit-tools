@@ -46,7 +46,7 @@ internal static class EquipmentPlacement
             }
 
             var defaultZ = defaultHeight is { } mm ? Elevation(mm) : null;
-            var panel = PlacementHeightWindow.TryShow(ui, defaultZ.HasValue ? defaultHeight : null, Elevation);
+            using var panel = PlacementHeightWindow.TryShow(ui, defaultZ.HasValue ? defaultHeight : null, Elevation);
             Place(ui, symbol, panel, defaultZ);
             return;
         }
@@ -77,7 +77,6 @@ internal static class EquipmentPlacement
         finally
         {
             app.DocumentChanged -= Capture;
-            if (panel?.IsVisible == true) panel.Close();
         }
 
         if (added.Count > 0) ApplyPlacement(doc, added);

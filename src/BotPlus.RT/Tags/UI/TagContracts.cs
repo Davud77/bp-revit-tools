@@ -4,8 +4,7 @@ public enum ExecutionScopeMode
 {
     ActiveView,
     SelectedViewsInBrowser,
-    Update,
-    ClearHighlight
+    Update
 }
 
 public interface ITaggingProgressSink

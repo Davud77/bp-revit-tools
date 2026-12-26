@@ -9,4 +9,5 @@
   <ItemGroup><Compile Include="../../src/BotPlus.RT/SelectionFilters.cs" Link="SelectionFilters.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/BotPlus.RT/TagCopyOptions.cs" Link="TagCopyOptions.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/BotPlus.RT/TagViewGeometry.cs" Link="TagViewGeometry.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/BotPlus.RT/ViewManagerRow.cs" Link="ViewManagerRow.cs" /></ItemGroup>
 </Project>

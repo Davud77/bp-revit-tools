@@ -39,7 +39,8 @@ public enum DeduplicationMode
     EveryElement,
     OnePerMarkValuePerView,
     MultiLeaderGroup,
-    OnePerRiserColumn
+    OnePerRiserColumn,
+    CollectorBranches
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

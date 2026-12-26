@@ -7,7 +7,7 @@ using BotPlus.RT.Tags.UI.Views;
 namespace BotPlus.RT.Tags.RevitApi;
 
 internal sealed class PlacementHandler(Document document, MainWindow window, MainViewModel model,
-    string[] browserViews, Action save) : IExternalEventHandler
+    string[] browserViews, (string Port,long Sheet,long View)[] bindings, Action save) : IExternalEventHandler
 {
     private static PlacementHandler? _current;
     private readonly PlacementSession _session = new();
@@ -18,7 +18,30 @@ internal sealed class PlacementHandler(Document document, MainWindow window, Mai
 
     public string GetName() => "BotPlus RT · Авторасстановка марок";
 
-    internal static bool Activate(Document doc)
+    internal static void BrowserSelectionChanged(object? sender, Autodesk.Revit.UI.Events.SelectionChangedEventArgs args)
+    {
+        if (_current is not { } handler || handler._executing) return;
+        var doc = args.GetDocument();
+        if (!handler.Owns(doc)) return;
+        var selected = args.GetSelectedElements();
+        if (selected.Count > 0 && doc.GetElement(selected.First()) is not View)
+        {
+            handler.SyncBrowserSelection([]);
+            return;
+        }
+        var views = AutoTagCommand.GetSelectedViewsFromBrowser(doc, selected);
+        handler.SyncBrowserSelection(views);
+    }
+
+    private void SyncBrowserSelection(List<View> views)
+    {
+        if (model.FromSheet && views.Count == 0) return;
+        var ids = views.Select(v => v.UniqueId).ToArray();
+        if (ids.SequenceEqual(browserViews) && !model.FromSheet) return;
+        Retarget(ids, views.Count == 1 ? views[0].Name : $"Выбрано видов: {ids.Length}", []);
+    }
+
+    internal static bool Activate(Document doc,string[] ids,string label,(string Port,long Sheet,long View)[] ports)
     {
         if (_current == null) return false;
         if (!_current.Owns(doc))
@@ -26,8 +49,18 @@ internal sealed class PlacementHandler(Document document, MainWindow window, Mai
             _current.Close();
             return false;
         }
+        _current.Retarget(ids,label,ports);
         _current.Focus();
         return true;
+    }
+
+    private void Retarget(string[] ids,string label,(string Port,long Sheet,long View)[] ports)
+    {
+        if (_executing || !window.IsEnabled || (bindings.SequenceEqual(ports) && browserViews.SequenceEqual(ids))) return;
+        bindings=ports;
+        browserViews=ids;
+        _lastViews.Clear();
+        model.SetViewSelection(label,ids.Length,ports.Length>0);
     }
 
     private bool Owns(Document doc) => document.IsValidObject && document.Equals(doc);
@@ -61,7 +94,7 @@ internal sealed class PlacementHandler(Document document, MainWindow window, Mai
     private void Queue(ExecutionScopeMode scope)
     {
         if (!window.IsEnabled || _request == null) return;
-        if (scope != ExecutionScopeMode.ClearHighlight && !window.CommitEdits())
+        if (!window.CommitEdits())
         {
             model.Status = "Проверьте длину локтя и значения в таблице правил.";
             return;
@@ -85,30 +118,6 @@ internal sealed class PlacementHandler(Document document, MainWindow window, Mai
         model.RememberRun(views.Count == 1 ? views[0].Name : $"Выбрано видов: {views.Count}");
     }
 
-    private int ClearHighlight(View view)
-    {
-        if (!FilteredElementCollector.IsViewValidForElementIteration(document, view.Id))
-            throw new InvalidOperationException("Откройте вид с марками.");
-        var ids = new FilteredElementCollector(document, view.Id).OfClass(typeof(IndependentTag))
-            .OwnedByView(view.Id).ToElementIds();
-        using var tx = new Transaction(document, "BotPlus RT · Снять красный цвет марок");
-        tx.Start();
-        var count = 0;
-        foreach (var id in ids)
-        {
-            using var settings = view.GetElementOverrides(id);
-            using var color = settings.ProjectionLineColor;
-            if (color is not { IsValid: true, Red: 255, Green: 64, Blue: 64 }) continue;
-            settings.SetProjectionLineColor(Color.InvalidColorValue);
-            view.SetElementOverrides(id, settings);
-            count++;
-        }
-        if (count == 0) tx.RollBack();
-        else if (tx.Commit() != TransactionStatus.Committed)
-            throw new InvalidOperationException("Revit не сохранил изменения цвета.");
-        return count;
-    }
-
     public void Execute(UIApplication app)
     {
         if (_request == null) return;
@@ -120,19 +129,19 @@ internal sealed class PlacementHandler(Document document, MainWindow window, Mai
                 model.Status = "Вернитесь в проект, в котором открыли авторасстановку.";
                 return;
             }
-            if (_scope == ExecutionScopeMode.ClearHighlight)
+            if (model.SelectedProfile is not { } profile) return;
+            if (bindings.Any(b=>document.GetElement(b.Port) is not Viewport p ||
+                    p.SheetId.Value!=b.Sheet || p.ViewId.Value!=b.View))
             {
-                var count = ClearHighlight(ui.ActiveView);
-                model.Status = $"{ui.ActiveView.Name} · Снят красный цвет с марок: {count}";
-                ui.RefreshActiveView();
+                model.Status="Состав видовых экранов изменился. Выберите экраны и снова нажмите «Авторасстановка».";
                 return;
             }
-            if (model.SelectedProfile is not { } profile) return;
             var ids = _scope switch
             {
                 ExecutionScopeMode.Update => _lastViews.GetValueOrDefault(profile.Id) ?? [],
                 ExecutionScopeMode.SelectedViewsInBrowser => browserViews,
-                _ => new[] { ui.ActiveView.UniqueId }
+                _ when model.FromSheet => browserViews,
+                _ => new[] { (ui.ActiveGraphicalView ?? ui.ActiveView).UniqueId }
             };
             var views = ids.Select(id => document.GetElement(id)).OfType<View>().Where(v => !v.IsTemplate).ToList();
             if (views.Count == 0 || views.Count != ids.Length)
@@ -171,8 +180,17 @@ internal sealed class PlacementHandler(Document document, MainWindow window, Mai
             SetTargets(profile.Id, completed);
             var issue = report.ViewResults.FirstOrDefault(v => v.WasSkipped)?.SkipDetails ??
                 report.SkippedElements.FirstOrDefault(e => e.Reason is SkipReason.TagSymbolNotFound or SkipReason.PlacementFailed)?.Details;
+            var waterStatus = string.Join(" · ", report.RuleSummaries
+                .Where(r => r.RuleId is "vk-water-plan-risers" or "vk-water-plan-uvp")
+                .Select(r => $"{(r.RuleId == "vk-water-plan-risers" ? "Стояки" : "УВП и шкафы")}: {r.TagsCreated}"));
+            if (waterStatus.Length > 0) waterStatus = " · " + waterStatus;
+            if (report.RuleSummaries.Any(r => r.GroupsBuilt == 0 && r.MatchedElements > 0 &&
+                profile.Rules.Any(p => p.Id == r.RuleId && p.DeduplicationMode == DeduplicationMode.CollectorBranches)))
+                issue ??= "Нет подходящих концов веток. Проверьте подключения коллектора и существующие марки.";
+            var outside = report.SkippedElements.Count(e => e.Reason == SkipReason.OutsideCropBox);
+            var boundsMessage = outside == 0 ? "" : $" · Не поместилось в границах: {outside}";
             model.Status = report.WasCancelled ? "Остановлено. Обработано видов: " + committed.Count :
-                issue ?? $"Обработано видов: {committed.Count} · Расставлено марок: {report.CreatedTags.Count}";
+                issue ?? $"Обработано видов: {committed.Count} · Расставлено марок: {report.CreatedTags.Count}{waterStatus}{boundsMessage}";
             ui.RefreshActiveView();
         }
         catch (Exception ex) { model.Status = ex.GetBaseException().Message; }

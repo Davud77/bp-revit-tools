@@ -34,7 +34,7 @@ public sealed class MepConnectCommand : IExternalCommand
 
     static void RunPair(Document doc, Connector source, Connector target)
     {
-        if (source.Owner is not FamilyInstance || source.Domain != Domain.DomainPiping ||
+        if (source.Owner is MEPCurve and not FlexDuct and not FlexPipe ||
             !Mep.Connectors(source.Owner).Any(Mep.Connected))
         {
             Mep.Run(doc, Title, () => Connect(doc, source, target), Title);
@@ -90,8 +90,8 @@ public sealed class MepConnectCommand : IExternalCommand
         if (cm.Domain != cr.Domain) throw new InvalidOperationException("Коннекторы относятся к разным инженерным системам.");
         var existing = Mep.Connectors(moving).Where(Mep.Connected).ToList();
         if (existing.Count > 0 && branch == null &&
-            (moving is not Pipe || existing.Count != 1 || existing[0].ConnectorType != ConnectorType.End))
-            throw new InvalidOperationException("Для этого элемента с существующими связями поддерживаются только трубопроводные семейства и трубы с одним подключённым концом.");
+            (moving is not MEPCurve || existing.Count != 1 || existing[0].ConnectorType != ConnectorType.End))
+            throw new InvalidOperationException("У прямого участка должен быть подключён только один конец, без дополнительных врезок.");
         // Joined directly, without unions or transitions; different sizes only on confirmation.
         if (!Mep.SameSize(cm, cr))
         {
@@ -100,9 +100,9 @@ public sealed class MepConnectCommand : IExternalCommand
         }
 
         var target = cr.CoordinateSystem;
-        if (existing.Count > 0 && moving is Pipe pipe)
+        if (existing.Count > 0 && branch == null && moving is MEPCurve segment)
         {
-            AlignConnectedPipe(doc, pipe, cm, existing[0], cr, target);
+            AlignConnectedSegment(doc, segment, cm, existing[0], cr, target);
             return;
         }
 
@@ -135,10 +135,10 @@ public sealed class MepConnectCommand : IExternalCommand
         branch?.Verify(doc);
     }
 
-    static void AlignConnectedPipe(Document doc, Pipe pipe, Connector source, Connector anchor, Connector reference, Transform target)
+    static void AlignConnectedSegment(Document doc, MEPCurve segment, Connector source, Connector anchor, Connector reference, Transform target)
     {
-        if (pipe.Location is not LocationCurve { Curve: Line line } location)
-            throw new InvalidOperationException("Подключённая труба должна быть прямолинейной.");
+        if (segment.Location is not LocationCurve { Curve: Line line } location)
+            throw new InvalidOperationException("Подключённый участок должен быть прямолинейным.");
 
         int end = line.GetEndPoint(1).DistanceTo(source.Origin) < line.GetEndPoint(0).DistanceTo(source.Origin) ? 1 : 0;
         var farEnd = Mep.X(MepGeometry.ConnectedPipeFarEnd(Mep.V(line.GetEndPoint(1 - end)), Mep.V(line.GetEndPoint(end)),
@@ -153,11 +153,11 @@ public sealed class MepConnectCommand : IExternalCommand
             location.Curve = end == 1 ? Line.CreateBound(farEnd, target.Origin) : Line.CreateBound(target.Origin, farEnd);
             doc.Regenerate();
         }
-        JoinAtReference(doc, Mep.Find(pipe, sourceId), reference, target);
+        JoinAtReference(doc, Mep.Find(segment, sourceId), reference, target);
 
-        anchor = Mep.Find(pipe, anchorId);
+        anchor = Mep.Find(segment, anchorId);
         if (!neighbors.SetEquals(Mep.Neighbors(anchor).Select(c => (c.Owner.Id, c.Id))))
-            throw new InvalidOperationException("Revit изменил подключение дальнего конца трубы. Операция отменена.");
+            throw new InvalidOperationException("Revit изменил подключение дальнего конца участка. Операция отменена.");
     }
 
     static void JoinAtReference(Document doc, Connector source, Connector reference, Transform target)

@@ -90,6 +90,18 @@ public class NormalizationTests
             Assert.Equal(box, TagNormalization.ShelfBounds(box, new Vec2(x, 0), 20));
     }
 
+    [Theory]
+    [InlineData(20, null)]
+    [InlineData(30, 27.5)]
+    [InlineData(25, 23.8)]
+    public void BothObliqueEquipmentSizingPathsConvergeOnSameType(int current, double? projected)
+    {
+        var target = TagNormalization.LabelShelfMm("9 секций, 1350 Вт", 2.5, projected, true);
+        Assert.Equal(25, target);
+        Assert.Equal("ADSK_Марка_25", TagNormalization.TypeName($"ADSK_Марка_{current}", target));
+        Assert.Equal(30, TagNormalization.LabelShelfMm("9 секций, 1350 Вт", 2.5, 27.5, false));
+    }
+
     [Fact]
     public void RadiatorLabelMeasurementOverridesCharacterEstimate()
     {

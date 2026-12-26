@@ -35,8 +35,8 @@ public sealed class Application : IExternalApplication
                 var tags=application.CreateRibbonPanel("BotPlus RT","Марки");
                 tags.AddItem(new PushButtonData("BotPlusMatchTags","Сопоставить",typeof(Application).Assembly.Location,typeof(MatchTagCommand).FullName!){ToolTip="Выберите эталонную марку, затем обведите марки рамкой. Каждая группа сопоставляется сразу. Esc — завершить."});
                 tags.AddItem(new PushButtonData("BotPlusCopyTags","Копировать\nмарки",typeof(Application).Assembly.Location,typeof(CopyTagCommand).FullName!){ToolTip="Выберите эталонную марку, затем обведите оборудование рамкой. Марки создаются сразу. Область копирования — в строке под лентой. Esc — завершить."});
-                tags.AddItem(new PushButtonData("BotPlusAutoTags","Авторасстановка",typeof(Application).Assembly.Location,typeof(Tags.RevitApi.AutoTagCommand).FullName!){ToolTip="Расставить марки по правилам профиля на активном виде или на видах, выбранных в диспетчере проекта."});
-                tags.AddItem(new PushButtonData("BotPlusNormalizeTags","Нормализация",typeof(Application).Assembly.Location,typeof(Tags.RevitApi.NormalizeTagsCommand).FullName!){ToolTip="Подобрать длину полок под текст и выровнять перегибы выносок по горизонтали до 2 мм. Обработать выделенные марки, активный вид или виды из диспетчера."});
+                tags.AddItem(new PushButtonData("BotPlusAutoTags","Авторасстановка",typeof(Application).Assembly.Location,typeof(Tags.RevitApi.AutoTagCommand).FullName!){ToolTip="Расставить марки на активном виде, на выбранных видовых экранах листа или на видах из диспетчера."});
+                tags.AddItem(new PushButtonData("BotPlusNormalizeTags","Нормализация",typeof(Application).Assembly.Location,typeof(Tags.RevitApi.NormalizeTagsCommand).FullName!){ToolTip="Подобрать длину полок под текст и выровнять перегибы выносок по горизонтали до 2 мм. Обработать выделенные марки, активный вид, выбранные видовые экраны листа или виды из диспетчера."});
             }
             if (!BotPlusSettings.HiddenPanels.Contains("Спецификации"))
             {
@@ -52,11 +52,19 @@ public sealed class Application : IExternalApplication
             if (!BotPlusSettings.HiddenPanels.Contains("Виды"))
             {
                 var views = application.CreateRibbonPanel("BotPlus RT", "Виды");
+                views.AddItem(new PushButtonData("BotPlusViewportTitle", "Заголовок\nсверху", typeof(Application).Assembly.Location,
+                    typeof(ViewportTitleCommand).FullName!) { ToolTip = "Применить тип «Заголовок на листе» и выровнять заголовок по центру на 5 мм выше вида. Выделите экраны или откройте лист без выделения для настройки автоматического оформления." });
+                ViewportTitles.Attach(application);
+                views.AddItem(new PushButtonData("BotPlusViewManager", "Менеджер\nвидов", typeof(Application).Assembly.Location,
+                    typeof(ViewManagerCommand).FullName!) { ToolTip = "Найти, открыть, переименовать и дублировать виды, назначить фильтры видимости." });
                 // «Открыть вид» живёт только на контекстной вкладке: появляется при выборе видового экрана или разреза.
                 views.AddItem(new PushButtonData("BotPlusViewRange", "Секущий\nдиапазон", typeof(Application).Assembly.Location, typeof(ViewRangeCommand).FullName!)
-                    { ToolTip = "Управление секущим диапазоном плана с помощью ползунков: уровень и смещение каждой плоскости, изменения видны сразу.",
+                    { ToolTip = "Управление секущим диапазоном плана с помощью ползунков: уровень и смещение каждой плоскости, предпросмотр после паузы, шаблон обновляется по кнопке «Принять».",
                       AvailabilityClassName = typeof(ViewRangeAvailable).FullName! });
                 ViewportContext.Attach(application);
+                SystemFilterService.Attach(application);
+                views.AddItem(new PushButtonData("BotPlusSystems", "Фильтр\nсистем", typeof(Application).Assembly.Location, typeof(SystemFilterCommand).FullName!)
+                    { ToolTip = "Выбор систем и временные выноски на виде или на одном выбранном видовом экране листа.", AvailabilityClassName = typeof(SystemFilterAvailable).FullName! });
             }
             if (!BotPlusSettings.HiddenPanels.Contains("Листы"))
             {
@@ -81,6 +89,7 @@ public sealed class Application : IExternalApplication
             ribbon.Complete();
             StartupUpdates.Attach(application);
             QuickSelection.Attach(application);
+            application.SelectionChanged += Tags.RevitApi.PlacementHandler.BrowserSelectionChanged;
             ViewTabService.Attach(application);
             return Result.Succeeded;
         }
@@ -108,11 +117,14 @@ public sealed class Application : IExternalApplication
 
     public Result OnShutdown(UIControlledApplication application)
     {
+        ViewportTitles.Detach(application);
         ribbon?.Dispose();
         ribbon = null;
         StartupUpdates.Detach(application);
+        application.SelectionChanged -= Tags.RevitApi.PlacementHandler.BrowserSelectionChanged;
         QuickSelection.Detach(application);
         ViewTabService.Detach(application);
+        SystemFilterService.Detach(application);
         ViewportContext.Detach(application);
         ScheduleContext.Detach(application);
         foreach (var module in started.AsEnumerable().Reverse())

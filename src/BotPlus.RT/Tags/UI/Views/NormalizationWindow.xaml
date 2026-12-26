@@ -3,8 +3,9 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="BotPlus RT · Нормализация марок" Width="480" SizeToContent="Height"
         WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="NoResize">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel Margin="18">
-        <TextBlock Text="Что сделать с выносками" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12"/>
+        <TextBlock Text="Что сделать с марками" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12"/>
         <Border Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}"
                 BorderThickness="1" CornerRadius="5" Padding="12">
             <StackPanel>
@@ -26,10 +27,31 @@
         <Border Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}"
                 BorderThickness="1" CornerRadius="5" Padding="12" Margin="0,8,0,0">
             <StackPanel>
-                <CheckBox x:Name="Compact" IsChecked="False" FontWeight="SemiBold"
-                          Content="Сократить выноски и устранить пересечения"/>
+                <CheckBox x:Name="Shorten" IsChecked="True" FontWeight="SemiBold" Content="Сократить выноски"/>
+                <StackPanel Margin="22,6,0,10" IsEnabled="{Binding IsChecked, ElementName=Shorten}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="От" VerticalAlignment="Center"/>
+                        <TextBox x:Name="Minimum" Width="62" Margin="6,0,16,0" ToolTip="Минимальная длина наклонной части"/>
+                        <TextBlock Text="До" VerticalAlignment="Center"/>
+                        <TextBox x:Name="Maximum" Width="62" Margin="6,0,8,0" ToolTip="Максимальная длина наклонной части"/>
+                        <TextBlock Text="мм на листе" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock x:Name="RangeError" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,5,0,0"
+                               Text="Укажите положительные числа. Значение «От» не должно превышать «До»."/>
+                    <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource BP.Muted}" Margin="0,5,0,0"
+                               Text="Длина от элемента до перегиба. Короткие выноски без пересечений не удлиняются."/>
+                </StackPanel>
+                <CheckBox x:Name="AvoidCrossings" IsChecked="True" FontWeight="SemiBold" Content="Устранить пересечения"/>
+                <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource BP.Muted}" Margin="22,4,0,0"
+                           Text="Переставить конфликтующие марки. Без сокращения сначала сохранить длину. Оба режима работают с одиночными свободными выносками с перегибом."/>
+            </StackPanel>
+        </Border>
+        <Border Background="{DynamicResource BP.Panel}" BorderBrush="{DynamicResource BP.Border}"
+                BorderThickness="1" CornerRadius="5" Padding="12" Margin="0,8,0,0">
+            <StackPanel>
+                <CheckBox x:Name="ClearRed" IsChecked="True" FontWeight="SemiBold" Content="Снять красный цвет с марок"/>
                 <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource BP.Muted}" Margin="22,6,0,0"
-                           Text="Переместить подписи ближе к элементам, начиная с 5 мм на листе. Точки привязки сохраняются. Если свободного места нет, марка останется на месте. Для одиночных свободных выносок с перегибом."/>
+                           Text="Сбросить цвет линий #FF4040 в выбранной области, включая марки без выносок. Остальные настройки графики сохранятся."/>
             </StackPanel>
         </Border>
         <TextBlock Text="Где обработать марки" FontWeight="SemiBold" Margin="0,16,0,6"/>
@@ -46,4 +68,5 @@
                     Click="RunClick" FontWeight="SemiBold"/>
         </StackPanel>
     </StackPanel>
+    </ScrollViewer>
 </Window>

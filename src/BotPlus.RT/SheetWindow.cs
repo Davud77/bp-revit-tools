@@ -29,6 +29,7 @@ internal sealed class SheetWindow : Window
     readonly string[] setups;
     readonly string? settingsPath;
     internal SheetExportSettings Settings { get; private set; }
+    internal SheetExportSettings ProjectSettings => Settings.ForProject(setups);
     readonly bool export;
     readonly TextBox folder = new() { MinWidth = 240 };
     readonly ComboBox color = new() { Width = 135 };
@@ -900,7 +901,7 @@ internal sealed class SheetWindow : Window
         Add(options, "Цвет PDF", color);
         void Configure(bool pdf)
         {
-            var dialog = new ExportOptionsWindow(Settings, pdf, setups) { Owner = this };
+            var dialog = new ExportOptionsWindow(pdf ? Settings : ProjectSettings, pdf, setups) { Owner = this };
             if (dialog.ShowDialog() != true) return;
             Settings = dialog.Settings;
             SavePreferences();
@@ -929,7 +930,7 @@ internal sealed class SheetWindow : Window
         {
             if (selected.Count == 0 || Formats.Length == 0) throw new Exception("Выберите листы и формат.");
             if (!Path.IsPathFullyQualified(Folder)) throw new Exception("Укажите полный путь к папке.");
-            if (Formats.Contains("DWG") && Settings.Setup != SheetExportSettings.Standard && !setups.Contains(Settings.Setup))
+            if (Formats.Contains("DWG") && ProjectSettings.Setup != SheetExportSettings.Standard && !setups.Contains(Settings.Setup))
                 throw new Exception($"Набор DWG «{Settings.Setup}» отсутствует в проекте. Выберите другой в настройках DWG.");
             if (Formats.Contains(SheetExportSettings.Combined) && string.IsNullOrWhiteSpace(combinedName.Text))
                 throw new Exception("Укажите имя объединённого PDF.");

@@ -106,7 +106,7 @@ internal sealed class ShortcutWindow : Window
                 keys.IsReadOnly = true;
                 keys.Focus();
                 record.Content = "Готово";
-                SetStatus("Нажмите сочетание или последовательно наберите клавиши. Enter завершает запись.");
+                SetStatus("Нажмите клавиши по очереди. ␣ обозначает пробел. Enter завершает запись.");
             }
         };
         keys.LostKeyboardFocus += (_, _) => { if (keys.IsReadOnly) EndRecording(); };
@@ -194,7 +194,7 @@ internal sealed class ShortcutWindow : Window
         cancel.Margin = new Thickness(8, 0, 0, 0);
         commit.Click += (_, _) =>
         {
-            if (!string.IsNullOrWhiteSpace(keys.Text) && !Assign()) return;
+            if (keys.Text.Length > 0 && !Assign()) return;
             try { save(draft); DialogResult = true; }
             catch (Exception error) { SetStatus("Не удалось сохранить настройки. " + error.Message, error: true); }
         };

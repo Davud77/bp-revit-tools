@@ -31,6 +31,56 @@ internal static class Program
         new() { Plane = RangePlane.Depth, Level = new(LevelKind.Associated, 0, ""), OffsetMm = 0 }
     ];
 
+    static void Pause()
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+        timer.Tick += (_, _) => { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    public static IDisposable AddSelection(StackPanel panel, Action dismiss) =>
+        new BotPlus.Eom.FloatingToolbar(0, BotPlus.Eom.FloatingToolbar.Context.Selection, panel, dismiss, 0, 0);
+
+    static void CheckToolbar()
+    {
+        // Load another copy just as RT and EOM compile separate copies of the shared source.
+        var copy = System.Reflection.Assembly.Load(File.ReadAllBytes(typeof(Program).Assembly.Location));
+        var add = copy.GetType(nameof(Program))!.GetMethod(nameof(AddSelection))!
+            .CreateDelegate<Func<StackPanel, Action, IDisposable>>();
+        var view = new StackPanel();
+        var selection = new StackPanel();
+        var command = new StackPanel();
+        IDisposable? selected = null, basic = null;
+        selected = add(selection, () => selected!.Dispose());
+        basic = new BotPlus.Eom.FloatingToolbar(0, BotPlus.Eom.FloatingToolbar.Context.View, view,
+            () => basic!.Dispose(), 0, 0);
+        var window = Window.GetWindow(view);
+        Check(window != null && window == Window.GetWindow(selection) && selection.IsVisible && view.IsVisible,
+            "Separate assemblies must share one toolbar");
+        Check(((StackPanel)view.Parent).Children[0] == view, "View tools stay first");
+        using (var tools = new BotPlus.Eom.FloatingToolbar(0, BotPlus.Eom.FloatingToolbar.Context.Command,
+            command, () => {}, 0, 0))
+        {
+            Check(Window.GetWindow(command) == window && command.IsVisible && !view.IsVisible && !selection.IsVisible,
+                "Picking uses the same window and hides unrelated actions");
+            tools.Suspend(true);
+            Check(!window!.IsVisible, "Pause for riser placement");
+            tools.Suspend(false);
+        }
+        Check(view.IsVisible && selection.IsVisible, "Restore groups after picking");
+        selected.Dispose();
+        Check(view.IsVisible && selection.Parent == null, "Deselect keeps view tools");
+        selected = add(selection, () => selected!.Dispose());
+        window!.UpdateLayout();
+        All<Button>(window).Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(!window.IsVisible && selection.Parent == null && view.Parent == null, "One close dismisses both groups");
+        using var again = add(selection, () => {});
+        Check(selection.IsVisible && Window.GetWindow(selection) != window, "Reopen after dismissal");
+        Console.WriteLine("PASS shared Floating Toolbar");
+    }
+
     [STAThread] static void Main(string[] args)
     {
         // ---------- Policy ----------
@@ -88,18 +138,35 @@ internal static class Program
                 using var stream = File.Create(Path.Combine(args[0], dark ? "view-range-dark.png" : "view-range-light.png")); encoder.Save(stream);
             }
             sliders[1].Value = 1500;
-            Check(boxes[1].Text == "1500" && applied.Count == 1 && applied[0][1].OffsetMm == 1500, "Slider move applied to the view at once, no wait for release");
-            sliders[1].Value = 1510; sliders[1].Value = 1520;
-            Check(applied.Count == 1, "Rapid moves within 30 ms are coalesced");
-            Check(window.Push() && applied.Count == 2 && applied[1][1].OffsetMm == 1520, "Latest value applied");
+            Check(boxes[1].Text == "1500" && applied.Count == 0, "Immediate feedback without regeneration");
+            for (int i = 1; i <= 100; i++) sliders[1].Value = 1500 + i * 10;
+            Pause();
+            Check(applied.Count == 1 && applied[0][1].OffsetMm == 2500, "One preview after 101 moves");
             sliders[1].Value = 1500; window.Push();
             boxes[2].Text = "2000";
-            Check(!window.Push() && applied.Count == 3, "Bottom above cut is not applied");
+            Check(!window.Push() && applied.Count == 2, "Bottom above cut is not applied");
             Check(All<TextBlock>(window).Any(t => t.Text.Contains("Нижняя граница") && t.Text.Contains("не применено")), "Reason shown");
             boxes[2].Text = "0";
-            Check(window.Push() && applied.Count == 3 && window.Applied == 3, "Back to the applied state: nothing new to apply");
+            Check(window.Push() && applied.Count == 2 && window.Applied == 2, "Back to the applied state: nothing new to apply");
+            boxes[2].Text = "-";
+            sliders[1].Value = 1600;
+            Check(!window.Push() && applied.Count == 2, "Invalid input blocks stale offsets");
+            boxes[2].Text = "100";
             window.Close();
+            var template = new ViewRangeWindow(Standard(), Levels, L2, null, true) { ShowActivated = false };
+            template.Apply = window.Apply;
+            template.Show(); template.UpdateLayout();
+            All<ComboBox>(template).First().SelectedIndex = 0;
+            var fields = All<TextBox>(template).Where(b => Grid.GetColumn(b) == 3).ToList();
+            int[] offsets = [1900, 1600, 100, 20];
+            for (int i = 0; i < 4; i++) fields[i].Text = offsets[i].ToString();
+            Pause();
+            Check(applied.Count == 2, "No template preview or callback after close");
+            Check(template.Push() && template.Push() && applied.Count == 3 && applied.Last().All(r => r.Level.Kind == LevelKind.Associated) && applied.Last().Select(r => (int)r.OffsetMm).SequenceEqual(offsets), "Screenshot range applied once");
+            template.Close();
         }
+        CheckToolbar();
+        FilterChecks.Run(args);
         app.Shutdown();
         Console.WriteLine("PASS view range window: four planes, locked cut level, slider ↔ offset, live apply, invalid order blocked, light/dark layout");
     }

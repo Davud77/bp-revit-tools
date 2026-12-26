@@ -15,8 +15,11 @@ public sealed class RuleEditorViewModel : ViewModelBase
         .SelectMany(f => _types.TryGetValue(f, out var types) ? types : Array.Empty<string>())
         .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t).ToArray();
 
-    public RuleEditorViewModel(TaggingRule model, IReadOnlyDictionary<string, string[]> types)
+    private readonly TaggingProfile _profile;
+
+    public RuleEditorViewModel(TaggingRule model, IReadOnlyDictionary<string, string[]> types, TaggingProfile profile)
     {
+        _profile = profile;
         Model = model;
         _types = types;
     }
@@ -41,16 +44,16 @@ public sealed class RuleEditorViewModel : ViewModelBase
 
     public string Category
     {
-        get => Model.Category;
-        set { Model.Category = value; OnPropertyChanged(); }
+        get => MainViewModel.CategoryLabel(Model.Category);
+        set { Model.Category = MainViewModel.CategoryKey(value); OnPropertyChanged(); }
     }
 
     public string MultiCategoriesText
     {
-        get => string.Join(", ", Model.MultiCategories);
+        get => string.Join(", ", Model.MultiCategories.Select(MainViewModel.CategoryLabel));
         set
         {
-            Model.MultiCategories = ParseCsv(value);
+            Model.MultiCategories = ParseCsv(value).Select(MainViewModel.CategoryKey).ToList();
             OnPropertyChanged();
         }
     }
@@ -91,16 +94,54 @@ public sealed class RuleEditorViewModel : ViewModelBase
         set { Model.FilterConditions.SegmentOrientation = value; OnPropertyChanged(); }
     }
 
-    public double? ElbowLengthSheetMm
+    internal void RefreshViewDefaults()
     {
-        get => Model.ElbowLengthSheetMm;
-        set { Model.ElbowLengthSheetMm = value; OnPropertyChanged(); }
+        OnPropertyChanged(nameof(LeaderAngleDegrees));
+        OnPropertyChanged(nameof(LeaderLengthSheetMm));
+    }
+
+    private bool IsAxo => _profile.TargetViewKind == ViewCategoryKind.Axonometric3D;
+
+    public double? LeaderAngleDegrees
+    {
+        get => Model.LeaderAngleDegrees ?? (IsAxo ? _profile.Geometry.AxoLeaderAngleDegrees : _profile.Geometry.PlanLeaderAngleDegrees);
+        set { Model.LeaderAngleDegrees = value; OnPropertyChanged(); }
     }
 
     public double? LeaderLengthSheetMm
     {
-        get => Model.LeaderLengthSheetMm;
+        get => Model.LeaderLengthSheetMm ?? (IsAxo ? _profile.Geometry.AxoLeaderLengthSheetMm : _profile.Geometry.PlanLeaderLengthSheetMm);
         set { Model.LeaderLengthSheetMm = value; OnPropertyChanged(); }
+    }
+
+    public double? ElbowLengthSheetMm
+    {
+        get => Model.ElbowLengthSheetMm ?? _profile.Geometry.ElbowLengthSheetMm;
+        set { Model.ElbowLengthSheetMm = value; OnPropertyChanged(); }
+    }
+
+    public double? CollisionBufferSheetMm
+    {
+        get => Model.CollisionBufferSheetMm ?? _profile.Geometry.CollisionBufferSheetMm;
+        set { Model.CollisionBufferSheetMm = value; OnPropertyChanged(); }
+    }
+
+    public double? ExtensionStepSheetMm
+    {
+        get => Model.ExtensionStepSheetMm ?? _profile.Geometry.ExtensionStepSheetMm;
+        set { Model.ExtensionStepSheetMm = value; OnPropertyChanged(); }
+    }
+
+    public int? MaxExtensionIterations
+    {
+        get => Model.MaxExtensionIterations ?? _profile.Geometry.MaxExtensionIterations;
+        set { Model.MaxExtensionIterations = value; OnPropertyChanged(); }
+    }
+
+    public double? SectionVerticalStepSheetMm
+    {
+        get => Model.SectionVerticalStepSheetMm ?? _profile.Geometry.SectionVerticalStepSheetMm;
+        set { Model.SectionVerticalStepSheetMm = value; OnPropertyChanged(); }
     }
 
     public WallKindFilter WallKind
@@ -154,6 +195,12 @@ public sealed class RuleEditorViewModel : ViewModelBase
     {
         get => Model.TagTypeRight;
         set { Model.TagTypeRight = NullIfBlank(value); OnPropertyChanged(); }
+    }
+
+    public bool RespectSectionBox
+    {
+        get => Model.RespectSectionBox;
+        set { Model.RespectSectionBox = value; OnPropertyChanged(); }
     }
 
     public bool HasLeader
@@ -210,7 +257,7 @@ public sealed class RuleEditorViewModel : ViewModelBase
         set
         {
             Model.DeduplicationMode = value;
-            if (CombineTags) HasLeader = true;
+            if (CombineTags || value == DeduplicationMode.CollectorBranches) HasLeader = true;
             OnPropertyChanged();
             OnPropertyChanged(nameof(CombineTags));
         }

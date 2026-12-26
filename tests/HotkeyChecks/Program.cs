@@ -42,7 +42,22 @@ internal static class Program
         Check(rules.Check("ID_SECTION", Parse("Ctrl+1")) != null, "Reserved key was assignable");
         Check(rules.Check("ID_RESERVED", Parse("Ctrl+Shift+Z")) != null, "Reserved command was assignable");
 
+        Check(Parse("Ц ") == Parse("W␣") && Parse("W␣").RussianText == "Ц␣", "Trailing space lost");
+        Check(Parse("Ctrl+ ") == Parse("Ctrl+Пробел"), "Modified space lost");
+        Check(rules.Check("ID_SECTION", Parse("W␣")) == null && rules.Check("ID_SECTION", Parse("A␣")) != null,
+            "Shared space prefix validation failed");
         var stockAliases = rules.RussianNativeSequences();
+        ShortcutBinding[] spaced = [new("W␣", "ID_SECTION", true), new("Ctrl+␣", "ID_SECTION", true)];
+        var combined = stockAliases.Concat(spaced).ToArray();
+        var spaceMatcher = new ShortcutMatcher(combined, rules.EnglishSequencesAlreadyAssigned(combined));
+        foreach (bool ru in new[] { true, false })
+        {
+            Check(!spaceMatcher.Match(Parse(" "), ru, 0, out _), "Unbound space intercepted");
+            Check(spaceMatcher.Match(new(ShortcutModifiers.None, "W"), ru, 10, out _) &&
+                  spaceMatcher.Match(Parse(" "), ru, 20, out var id) && id == "ID_SECTION", "Space sequence failed");
+            Check(spaceMatcher.Match(new(ShortcutModifiers.None, "W"), ru, 30, out _) &&
+                  spaceMatcher.Match(new(ShortcutModifiers.None, "A"), ru, 40, out id) && id == "ID_WALL", "Native continuation lost");
+        }
         Check(stockAliases.Any(binding => binding is { Keys: "MV", CommandId: "ID_EDIT_MOVE" }), "An empty profile would miss Move");
         Check(!stockAliases.Any(binding => binding.Keys is "MD" or "AA"), "Reserved or ambiguous native key was activated");
         var effective = bindings.Concat(stockAliases.Where(alias => !bindings.Any(binding => alias.Keys == binding.Keys))).ToArray();
@@ -76,6 +91,10 @@ internal static class Program
             ShortcutExchange.WriteRevitXml(xml, bindings, catalog);
             var (exported, unsupported) = ShortcutExchange.ReadRevitXml(xml);
             Check(unsupported == 0 && exported.SequenceEqual(bindings.Where(binding => binding.Enabled)), "XML round trip failed");
+            ShortcutStore.Save(profile, spaced);
+            ShortcutExchange.WriteRevitXml(xml, spaced, catalog);
+            Check(ShortcutStore.Read(profile).SequenceEqual(spaced) &&
+                ShortcutExchange.ReadRevitXml(xml).Bindings.SequenceEqual(spaced), "Space exchange failed");
             ShortcutStore.Save(profile, []);
             Check(ShortcutStore.Load(profile).Length == 0, "Deleting all bindings was not saved");
         }
@@ -96,6 +115,16 @@ internal static class Program
                 ((string?)item.Attribute("Shortcuts") ?? "").Split('#', StringSplitOptions.RemoveEmptyEntries), Native: true)).ToArray();
             var actualRules = new AssignmentRules(actualCatalog, []);
             var actualAliases = actualRules.RussianNativeSequences();
+            Check(actualRules.Check("ID_EDIT_MOVE", Parse("D␣")) == null, "Real D prefix was rejected");
+            var withSpace = actualAliases.Append(new ShortcutBinding("D␣", "ID_EDIT_MOVE", true)).ToArray();
+            var realMatcher = new ShortcutMatcher(withSpace, actualRules.EnglishSequencesAlreadyAssigned(withSpace));
+            foreach (var binding in withSpace.Where(item => item.Keys.StartsWith('D')))
+            {
+                string? dispatched = null;
+                foreach (char symbol in binding.Keys)
+                    Check(realMatcher.Match(new(ShortcutModifiers.None, symbol.ToString()), false, 100, out dispatched), "D prefix lost");
+                Check(dispatched == binding.CommandId, "Wrong command for " + binding.Keys);
+            }
             var emptyProfile = new ShortcutMatcher(actualAliases, actualRules.EnglishSequencesAlreadyAssigned(actualAliases));
             Check(emptyProfile.Match(new(ShortcutModifiers.None, Shortcut.ToEnglish('Ь').ToString()), true, 100, out var move) &&
                   move == null &&
@@ -117,6 +146,12 @@ internal static class Program
             Check(grid.Items.Count == 1, "Search by Russian keyboard equivalent failed");
             search.Text = "Разрез";
             Check(grid.Items.Count == 1, "Search by Russian command name failed");
+            Controls<Button>(window).Single(button => Equals(button.Content, "Записать")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            foreach (var key in new[] { System.Windows.Input.Key.D, System.Windows.Input.Key.Space, System.Windows.Input.Key.Enter })
+                entry.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(entry), 0, key) { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent });
+            Check(Parse(entry.Text) == Parse("D␣"), "Recorder lost Space");
+            Controls<Button>(window).Single(button => Equals(button.Content, "Назначить")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             entry.Text = "Ctrl+Shift+Х";
             Controls<Button>(window).Single(button => Equals(button.Content, "Назначить")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             search.Clear();
@@ -127,6 +162,7 @@ internal static class Program
             Controls<Button>(window).Single(button => Equals(button.Content, "Сохранить")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         });
         Check(window.ShowDialog() == true && saved?.Any(binding => binding.Keys == "Ctrl+Shift+[" && binding.CommandId == "ID_SECTION") == true &&
+              saved.Any(binding => binding.Keys == "D␣" && binding.CommandId == "ID_SECTION") &&
               saved.Any(binding => binding.Keys == "MV" && binding.CommandId == "ID_EDIT_MOVE"),
             "Assign and save did not use the selected row");
         Console.WriteLine("PASS bilingual matching, conflicts, migration, exchange and editor");

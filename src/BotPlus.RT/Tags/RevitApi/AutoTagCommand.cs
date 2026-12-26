@@ -13,18 +13,17 @@ namespace BotPlus.RT.Tags.RevitApi;
 public sealed class NormalizeTagsCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
-        AutoTagCommand.Run(commandData, true, ref message);
+        AutoTagCommand.Run(commandData.Application, true, ref message);
 }
 
 [Transaction(TransactionMode.Manual)]
 public sealed class AutoTagCommand : IExternalCommand
 {
     public Result Execute(ExternalCommandData commandData, ref string message, ElementSet elements) =>
-        Run(commandData, false, ref message);
+        Run(commandData.Application, false, ref message);
 
-    internal static Result Run(ExternalCommandData commandData, bool normalize, ref string message)
+    internal static Result Run(UIApplication uiApp, bool normalize, ref string message)
     {
-        var uiApp = commandData.Application;
         var uiDoc = uiApp.ActiveUIDocument;
         if (uiDoc == null)
         {
@@ -33,16 +32,42 @@ public sealed class AutoTagCommand : IExternalCommand
         }
 
         var doc = uiDoc.Document;
-        var activeView = uiDoc.ActiveView;
-        var selectedViews = GetSelectedViewsFromBrowser(uiDoc);
+        var activeView = uiDoc.ActiveGraphicalView ?? uiDoc.ActiveView;
+        var ports = activeView is ViewSheet sheet ? SheetTargets.Selected(uiDoc,sheet) : new List<Viewport>();
+        bool fromSheet = ports.Count>0;
+        var selectedViews = fromSheet
+            ? ports.Select(p=>doc.GetElement(p.ViewId)).OfType<View>().DistinctBy(v=>v.Id.Value).ToList()
+            : GetSelectedViewsFromBrowser(doc, uiDoc.Selection.GetElementIds());
+        if (activeView is ViewSheet && selectedViews.Count==0)
+        {
+            TaskDialog.Show("Марки","Выберите виды в диспетчере проекта или видовые экраны на листе.");
+            return Result.Cancelled;
+        }
+        if (fromSheet && selectedViews.Count!=ports.Select(p=>p.ViewId.Value).Distinct().Count())
+        {
+            TaskDialog.Show("Марки","Не удалось определить виды всех выбранных экранов. Повторите выбор.");
+            return Result.Cancelled;
+        }
+        if (fromSheet)
+        {
+            var unsupported=selectedViews.Where(v=>!RevitViewAdapter.ClassifyView(v).IsSupported ||
+                (normalize && v is View3D { IsLocked:false })).ToList();
+            if (unsupported.Count>0)
+            {
+                string reason=normalize ? "Не поддерживаются или требуют блокировки 3D" : "Не поддерживаются для маркировки";
+                TaskDialog.Show("Марки",reason+" — "+string.Join(", ",unsupported.Select(v=>v.Name))+
+                    ". Снимите их выделение или подготовьте эти виды.");
+                return Result.Cancelled;
+            }
+        }
 
         if (normalize)
         {
             if (activeView == null) return Result.Cancelled;
             var selected = uiDoc.Selection.GetElementIds()
-                .Where(id => doc.GetElement(id) is IndependentTag { HasLeader: true } tag && tag.OwnerViewId == activeView.Id)
+                .Where(id => doc.GetElement(id) is IndependentTag tag && tag.OwnerViewId == activeView.Id)
                 .Select(id => id.Value).ToHashSet();
-            var dialog = new NormalizationWindow(activeView.Name, selected.Count, selectedViews.Count);
+            var dialog = new NormalizationWindow(activeView.Name, selected.Count, selectedViews.Count, fromSheet, allowActive: activeView is not ViewSheet);
             SetOwnerToRevit(dialog, uiApp.MainWindowHandle);
             if (dialog.ShowDialog() != true) return Result.Cancelled;
 
@@ -55,7 +80,7 @@ public sealed class AutoTagCommand : IExternalCommand
             try
             {
                 summary = new ExistingTagNormalizer().Run(doc, views,
-                    scope == NormalizationScope.Selection ? selected : null, progress, dialog.ResizeShelves, dialog.AlignElbows, dialog.CompactLayout);
+                    scope == NormalizationScope.Selection ? selected : null, progress, dialog.ResizeShelves, dialog.AlignElbows, dialog.ShortenLeaders, dialog.ResolveCrossings, dialog.ClearHighlight, dialog.MinMm, dialog.MaxMm);
             }
             finally
             {
@@ -66,7 +91,10 @@ public sealed class AutoTagCommand : IExternalCommand
             return Result.Succeeded;
         }
 
-        if (PlacementHandler.Activate(doc)) return Result.Succeeded;
+        var ids=selectedViews.Select(v=>v.UniqueId).ToArray();
+        var label=fromSheet ? (selectedViews.Count==1 ? selectedViews[0].Name : $"Видовые экраны · {selectedViews.Count}") : activeView?.Name ?? "—";
+        var bindings=ports.Select(p=>(p.UniqueId,p.SheetId.Value,p.ViewId.Value)).ToArray();
+        if (PlacementHandler.Activate(doc,ids,label,bindings)) return Result.Succeeded;
         var serializer = new ProfileSerializer();
         var store = serializer.LoadOrCreateDefault();
 
@@ -83,33 +111,23 @@ public sealed class AutoTagCommand : IExternalCommand
         var mainVm = new MainViewModel(
             store,
             serializer,
-            activeView?.Name ?? "—",
+            label,
             selectedViews.Count,
             availableTagFamilies);
 
+        if (ids.Length > 0) mainVm.SetViewSelection(label,ids.Length,fromSheet);
         var mainWindow = new MainWindow(mainVm);
         SetOwnerToRevit(mainWindow, uiApp.MainWindowHandle);
 
-        new PlacementHandler(doc, mainWindow, mainVm, selectedViews.Select(v => v.UniqueId).ToArray(),
+        new PlacementHandler(doc, mainWindow, mainVm, ids, bindings,
             () => serializer.SaveStore(store)).Show();
         return Result.Succeeded;
     }
 
-    private static List<View> GetSelectedViewsFromBrowser(UIDocument uiDoc)
-    {
-        var doc = uiDoc.Document;
-        var views = new List<View>();
-
-        foreach (var id in uiDoc.Selection.GetElementIds())
-        {
-            if (doc.GetElement(id) is View v && !v.IsTemplate)
-            {
-                views.Add(v);
-            }
-        }
-
-        return views;
-    }
+    internal static List<View> GetSelectedViewsFromBrowser(Document doc, IEnumerable<ElementId> ids) =>
+        ids.Select(id => doc.GetElement(id)).OfType<View>()
+            .Where(view => !view.IsTemplate && view is not ViewSheet)
+            .DistinctBy(view => view.Id.Value).OrderBy(view => view.Id.Value).ToList();
 
     internal static Lock3DDecision PromptFor3DLock(View3D view3D)
     {

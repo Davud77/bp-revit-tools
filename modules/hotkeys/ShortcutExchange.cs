@@ -60,6 +60,6 @@ internal static class ShortcutExchange
         string key = shortcut.Keys;
         return key.Length > 1 && key[0] == 'F' && key[1..].All(char.IsAsciiDigit)
             ? value[..^key.Length] + "Fn" + key[1..]
-            : value;
+            : value.Replace(Shortcut.Space, ' ');
     }
 }

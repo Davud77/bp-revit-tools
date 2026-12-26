@@ -202,6 +202,7 @@ internal static class BotPlusTheme
       </BulletDecorator>
       <ControlTemplate.Triggers>
         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource BP.Accent}"/></Trigger>
+        <Trigger Property="IsChecked" Value="{x:Null}"><Setter TargetName="mark" Property="Data" Value="M2,6 H10"/><Setter TargetName="mark" Property="Visibility" Value="Visible"/><Setter TargetName="box" Property="Background" Value="{DynamicResource BP.Accent}"/></Trigger>
         <Trigger Property="IsChecked" Value="True"><Setter TargetName="mark" Property="Visibility" Value="Visible"/><Setter TargetName="box" Property="Background" Value="{DynamicResource BP.Accent}"/><Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource BP.Accent}"/></Trigger>
         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.55"/></Trigger>
       </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>

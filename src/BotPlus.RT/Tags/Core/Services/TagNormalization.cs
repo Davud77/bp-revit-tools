@@ -85,6 +85,28 @@ public sealed class TagNormalization
         return PlacementWidth(system.Trim() + "\n" + size.Trim(), height, null);
     }
 
+    // A world-aligned Revit box on an oblique view includes part of the text height.
+    // Use the same paper-width estimate for newly placed and existing tags in that case.
+    // A hidden Revit leader can still enlarge the bounding box to the host.
+    // Reject implausible widths before both sizing and verification of the resized type.
+    internal static bool IsSystemDiameterLabel(string family, string type, string text) =>
+        family == "ADSK_M_Трубы_Сокращение для системы" &&
+        type.StartsWith("Сокращение_Диаметр_", StringComparison.Ordinal) &&
+        text.IndexOfAny(['⌀', 'Ø', 'ø']) >= 0 && !text.Contains('\n') && !text.Contains('\r');
+
+    internal static double? PipeLabelWidth(string text, double height, double? measured)
+    {
+        if (measured is not > 0 || !double.IsFinite(measured.Value)) return null;
+        var estimate = new ShelfSizingService().EstimateTextWidthSheetMm(text, height);
+        return measured.Value > Math.Max(estimate * 1.55, estimate + height) ? null : measured;
+    }
+
+    internal static double LabelShelfMm(string text, double height, double? measuredWidth, bool oblique)
+    {
+        if (oblique || measuredWidth is not > 0) return PlacementWidth(text, height, null);
+        return ShelfForWidth(measuredWidth.Value);
+    }
+
     public static double PlacementWidth(string text, double height, double? measuredWidth)
     {
         // On oblique views the projected world box is an upper bound. Discard implausible extents.

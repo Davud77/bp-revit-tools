@@ -106,6 +106,14 @@ public sealed class TaggingRule
     public string? TagTypeLeft { get; set; }
     public string? TagTypeRight { get; set; }
 
+    // Profiles created before this option have no stored value. Explicit false must survive reload.
+    private bool? _respectSectionBox;
+    public bool RespectSectionBox
+    {
+        get => _respectSectionBox ?? Id.EndsWith("-risers", StringComparison.OrdinalIgnoreCase);
+        set => _respectSectionBox = value;
+    }
+
     public bool HasLeader { get; set; } = true;
     public LeaderEndConditionMode LeaderEndCondition { get; set; } = LeaderEndConditionMode.Attached;
     public TagOrientationMode LeaderlessOrientation { get; set; } = TagOrientationMode.AlongElement;
@@ -148,6 +156,10 @@ public sealed class TaggingRule
         return mm;
     }
 
+    public double? CollisionBufferSheetMm { get; set; }
+    public double? ExtensionStepSheetMm { get; set; }
+    public int? MaxExtensionIterations { get; set; }
+    public double? SectionVerticalStepSheetMm { get; set; }
     public double? LeaderAngleDegrees { get; set; }
     public double? LeaderLengthSheetMm { get; set; }
 

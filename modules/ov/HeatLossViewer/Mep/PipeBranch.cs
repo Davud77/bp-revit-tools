@@ -1,9 +1,8 @@
 using Autodesk.Revit.DB;
-using Autodesk.Revit.DB.Plumbing;
 
 namespace HeatLossViewer.Mep;
 
-/// <summary>Keep the selected assembly rigid and let Revit reshape the adjoining pipes.</summary>
+/// <summary>Keep the selected assembly rigid and let Revit reshape the adjoining MEP segments.</summary>
 internal sealed class PipeBranch
 {
     readonly record struct Port(ElementId Owner, int Id)
@@ -27,8 +26,10 @@ internal sealed class PipeBranch
             var element = doc.GetElement(id);
             var ports = Mep.Connectors(element);
             bool inline = ports.Count == 2 && (element.Category?.Id.Value is
-                (long)BuiltInCategory.OST_PipeAccessory or (long)BuiltInCategory.OST_PipeFitting);
-            return (inline, inline || element is Pipe && ports.Count == 2,
+                (long)BuiltInCategory.OST_PipeAccessory or (long)BuiltInCategory.OST_PipeFitting or
+                (long)BuiltInCategory.OST_DuctAccessory or (long)BuiltInCategory.OST_DuctFitting or
+                (long)BuiltInCategory.OST_CableTrayFitting or (long)BuiltInCategory.OST_ConduitFitting);
+            return (inline, inline || element is MEPCurve && ports.Count == 2,
                 ports.SelectMany(Mep.Neighbors).Select(n => n.Owner.Id));
         }
 

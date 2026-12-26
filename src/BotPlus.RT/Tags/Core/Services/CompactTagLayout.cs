@@ -16,11 +16,18 @@ internal sealed record CompactTag(long Id, long Host, Vec2 Tip, Vec2 Knee, Vec2 
 }
 
 internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<ObstacleRect> obstacles,
-    IReadOnlyList<ModelCurveObstacle> curves, IReadOnlyList<Segment2D> leaders)
+    IReadOnlyList<ModelCurveObstacle> curves, IReadOnlyList<Segment2D> leaders, SectionVolume? section = null,
+    bool shorten = true, bool resolveCrossings = true, double minMm = 8, double maxMm = 15)
 {
     internal bool Blocked(CompactTag tag, IEnumerable<CompactTag> neighbors, CompactTag? prior = null)
     {
+        if (section != null && (!section.Inside(tag.Box) || !section.Inside(tag.Knee) || !section.Inside(tag.Tip))) return true;
         if (crop is Rect2D bounds && (!bounds.ContainsRect(tag.Box) || !bounds.Contains(tag.Knee))) return true;
+        return HasConflict(tag, neighbors, prior);
+    }
+
+    internal bool HasConflict(CompactTag tag, IEnumerable<CompactTag> neighbors, CompactTag? prior = null)
+    {
         var padded = tag.Box.Inflate(0.6 * mm);
         foreach (var other in neighbors)
             if (tag.Id != other.Id && tag.Overlaps(other, 0.8 * mm)) return true;
@@ -41,8 +48,33 @@ internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<Ob
         return false;
     }
 
+    // Include both bounds even for fractional millimetres. Limit work for very wide ranges.
+    private IEnumerable<double> Range(double upper)
+    {
+        upper = Math.Min(upper, maxMm);
+        if (upper < minMm) yield break;
+        var step = Math.Max(1, (upper - minMm) / 100);
+        for (int i = 0; i < 100 && minMm + i * step < upper - 1e-8; i++)
+            yield return minMm + i * step;
+        yield return upper;
+    }
+
     internal CompactTag? Find(CompactTag original, IEnumerable<CompactTag> neighbors)
     {
+        if (!shorten && (!resolveCrossings || !HasConflict(original, neighbors))) return null;
+        if (!resolveCrossings)
+        {
+            // Translate the head and elbow together along the original leader.
+            var direction = (original.Knee - original.Tip).Normalize();
+            foreach (var length in Range(original.Leg.Length / mm - 1e-6))
+            {
+                var shift = direction * (length * mm - original.Leg.Length);
+                var closer = original with { Knee = original.Knee + shift, Head = original.Head + shift,
+                    Box = original.Box.Translate(shift) };
+                if (!Blocked(closer, neighbors, original)) return closer;
+            }
+            return null;
+        }
         var options = Candidates(original, Blocked(original, neighbors));
         CompactTag? fallback = null;
         foreach (var option in options)
@@ -50,7 +82,7 @@ internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<Ob
             if (!Blocked(option, neighbors)) return option;
             // In a dense bundle the tip may already be behind another pipe. Never
             // introduce a new crossing or cover a pipe with a label.
-            if (fallback == null && option.Leg.Length + 0.5 * mm < original.Leg.Length &&
+            if (shorten && fallback == null && option.Leg.Length + 0.5 * mm < original.Leg.Length &&
                 !Blocked(option, neighbors, original)) fallback = option;
         }
         return fallback;
@@ -60,7 +92,7 @@ internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<Ob
     // Test both final positions together, excluding only their two old positions.
     internal (CompactTag A, CompactTag B)? FindPair(CompactTag a, CompactTag b, IEnumerable<CompactTag> neighbors)
     {
-        if (!a.Leg.ConflictsWith(b.Leg)) return null;
+        if (!resolveCrossings || !a.Leg.ConflictsWith(b.Leg)) return null;
         var rest = neighbors.Where(t => t.Id != a.Id && t.Id != b.Id).ToArray();
         var left = Candidates(a, true).Where(t => !Blocked(t, rest)).Take(64).ToArray();
         if (left.Length == 0) return null;
@@ -70,7 +102,8 @@ internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<Ob
         foreach (var first in left)
         foreach (var second in right)
         {
-            var length = first.Leg.Length + second.Leg.Length;
+            var length = shorten ? first.Leg.Length + second.Leg.Length
+                : Math.Abs(first.Leg.Length - a.Leg.Length) + Math.Abs(second.Leg.Length - b.Leg.Length);
             if (length >= limit || first.Overlaps(second, 0.8 * mm)) continue;
             best = (first, second);
             limit = length;
@@ -81,18 +114,27 @@ internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<Ob
     private IEnumerable<CompactTag> Candidates(CompactTag original, bool blocked)
     {
         var oldLength = original.Leg.Length / mm;
-        if (!blocked && oldLength < 5.5) yield break;
+        if (!blocked && oldLength <= minMm + 1e-6) yield break;
         var dx = original.Knee.X - original.Tip.X;
         var dy = original.Knee.Y - original.Tip.Y;
         var sx = original.Box.Center.X < original.Tip.X ? -1 : 1;
         var sy = dy < 0 ? -1 : 1;
         var current = Math.Atan2(Math.Abs(dy), Math.Abs(dx)) * 180 / Math.PI;
         var angles = new[] { current, 45, 60, 30, 75, 15 }.Where(x => x >= 15 && x <= 75).Distinct().ToArray();
-        // Keep short, already clean tags intact. Allow a small detour only to escape a conflict.
-        var maxLength = blocked ? Math.Max(6, Math.Min(40, oldLength + 3)) : Math.Min(40, oldLength - 0.5);
+        var maxLength = blocked ? maxMm : oldLength - 1e-6;
         var gap = Math.Clamp(Math.Max(original.Knee.X - original.Box.MaxX,
             original.Box.MinX - original.Knee.X), mm, 2 * mm);
-        for (double length = 5; length <= maxLength + 1e-7; length += 1)
+        IEnumerable<double> Lengths()
+        {
+            if (!shorten)
+            {
+                yield return oldLength;
+                for (int step = 1; step <= 3; step++) yield return oldLength + step;
+                yield break;
+            }
+            foreach (var length in Range(maxLength)) yield return length;
+        }
+        foreach (var length in Lengths())
         foreach (var side in new[] { sx, -sx })
         foreach (var vertical in new[] { sy, -sy })
         foreach (var degrees in angles)
@@ -101,7 +143,7 @@ internal sealed class CompactTagLayout(double mm, Rect2D? crop, IReadOnlyList<Ob
             var knee = original.Tip + new Vec2(side * Math.Cos(angle), vertical * Math.Sin(angle)) * (length * mm);
             var edge = side > 0 ? original.Box.MinX : original.Box.MaxX;
             var shift = new Vec2(knee.X + side * gap - edge, knee.Y - original.Head.Y);
-            var candidate = original with { Knee = knee, Head = original.Head + shift, Box = original.Box.Translate(shift) };
+            var candidate = original with { Knee = knee, Head = new Vec2(original.Head.X + shift.X, knee.Y), Box = original.Box.Translate(shift) };
             yield return candidate;
         }
     }

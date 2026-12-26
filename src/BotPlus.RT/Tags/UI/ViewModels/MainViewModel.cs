@@ -19,13 +19,27 @@ public sealed class MainViewModel : ViewModelBase
     private readonly IReadOnlyDictionary<string, string[]> _types;
     public IReadOnlyList<string> AvailableTagFamilies { get; }
 
-    public string ActiveViewName { get; }
-    public int SelectedBrowserViewsCount { get; }
+    public string ActiveViewName { get; private set; }
+    public int SelectedBrowserViewsCount { get; private set; }
     public bool HasSelectedBrowserViews => SelectedBrowserViewsCount > 0;
-    public string SelectedViewsButtonText => $"Выбранные виды ({SelectedBrowserViewsCount})";
+    public bool FromSheet { get; private set; }
+    public string SelectedViewsButtonText => FromSheet ? $"На выбранных экранах ({SelectedBrowserViewsCount})" : $"На выбранных видах ({SelectedBrowserViewsCount})";
+
+    internal void SetViewSelection(string label,int count,bool fromSheet)
+    {
+        ActiveViewName=label;
+        SelectedBrowserViewsCount=count;
+        FromSheet=fromSheet;
+        _targets.Clear();
+        Status=string.Empty;
+        foreach (var name in new[]{nameof(ActiveViewName),nameof(TargetLabel),nameof(SelectedBrowserViewsCount),
+            nameof(HasSelectedBrowserViews),nameof(FromSheet),nameof(SelectedViewsButtonText),nameof(CanUpdate)})
+            OnPropertyChanged(name);
+        RelayCommand.RaiseCanExecuteChanged();
+    }
 
     private readonly Dictionary<string, string> _targets = new();
-    private string _status = "Выберите профиль и запустите расстановку";
+    private string _status = string.Empty;
     public string Status { get => _status; internal set => SetProperty(ref _status, value); }
     public string TargetLabel => SelectedProfile != null && _targets.TryGetValue(SelectedProfile.Id, out var label)
         ? label : ActiveViewName;
@@ -40,52 +54,97 @@ public sealed class MainViewModel : ViewModelBase
         RelayCommand.RaiseCanExecuteChanged();
     }
 
-    public static IReadOnlyList<string> StandardCategories { get; } = new[]
+    private static readonly Dictionary<string, string> CategoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "OST_DuctCurves",
-        "OST_FlexDuctCurves",
-        "OST_DuctAccessory",
-        "OST_DuctTerminal",
-        "OST_DuctFitting",
-        "OST_DuctInsulations",
-        "OST_PipeCurves",
-        "OST_FlexPipeCurves",
-        "OST_PipeAccessory",
-        "OST_PipeFitting",
-        "OST_PipeInsulations",
-        "OST_PlumbingFixtures",
-        "OST_MechanicalEquipment",
-        "OST_Sprinklers",
-        "OST_LightingFixtures",
-        "OST_ElectricalFixtures",
-        "OST_ElectricalEquipment",
-        "OST_CableTray",
-        "OST_Conduit",
-        "OST_Walls",
-        "OST_Floors",
-        "OST_Doors",
-        "OST_Windows",
-        "OST_Rooms",
-        "OST_MEPSpaces",
-        "OST_GenericModel",
-        "MultiCategory"
+        ["OST_DuctCurves"] = "Воздуховоды",
+        ["OST_FlexDuctCurves"] = "Гибкие воздуховоды",
+        ["OST_DuctAccessory"] = "Арматура воздуховодов",
+        ["OST_DuctTerminal"] = "Воздухораспределители",
+        ["OST_DuctFitting"] = "Соединительные детали воздуховодов",
+        ["OST_DuctInsulations"] = "Изоляция воздуховодов",
+        ["OST_PipeCurves"] = "Трубы",
+        ["OST_FlexPipeCurves"] = "Гибкие трубы",
+        ["OST_PipeAccessory"] = "Арматура трубопроводов",
+        ["OST_PipeFitting"] = "Соединительные детали трубопроводов",
+        ["OST_PipeInsulations"] = "Изоляция труб",
+        ["OST_PlumbingFixtures"] = "Сантехнические приборы",
+        ["OST_MechanicalEquipment"] = "Оборудование",
+        ["OST_Sprinklers"] = "Спринклеры",
+        ["OST_LightingFixtures"] = "Осветительные приборы",
+        ["OST_ElectricalFixtures"] = "Электрические приборы",
+        ["OST_ElectricalEquipment"] = "Электрооборудование",
+        ["OST_CableTray"] = "Кабельные лотки",
+        ["OST_Conduit"] = "Короба",
+        ["OST_Walls"] = "Стены",
+        ["OST_Floors"] = "Перекрытия",
+        ["OST_Doors"] = "Двери",
+        ["OST_Windows"] = "Окна",
+        ["OST_Rooms"] = "Помещения",
+        ["OST_MEPSpaces"] = "Пространства",
+        ["OST_GenericModel"] = "Обобщённые модели",
+        ["MultiCategory"] = "Несколько категорий",
     };
 
-    public static Array NestedModes => Enum.GetValues(typeof(NestedElementMode));
-    public static Array LeaderEndModes => Enum.GetValues(typeof(LeaderEndConditionMode));
-    public static Array OrientationModes => Enum.GetValues(typeof(TagOrientationMode));
-    public static Array ShelfModes => Enum.GetValues(typeof(AutoShelfMode));
-    public static IReadOnlyDictionary<DeduplicationMode, string> DeduplicationModes { get; } =
-        new Dictionary<DeduplicationMode, string>
-        {
-            [DeduplicationMode.EveryElement] = "Отдельная марка для каждого элемента",
-            [DeduplicationMode.OnePerMarkValuePerView] = "Одна марка на каждое значение параметра",
-            [DeduplicationMode.OnePerRiserColumn] = "Одна марка на стояк",
-            [DeduplicationMode.MultiLeaderGroup] = "Общая марка с несколькими выносками"
-        };
-    public static Array WallKinds => Enum.GetValues(typeof(WallKindFilter));
-    public static Array FloorFunctions => Enum.GetValues(typeof(FloorFunctionFilter));
-    public static Array SegmentOrientations => Enum.GetValues(typeof(SegmentOrientationFilter));
+    private static readonly Dictionary<string, string> CategoryKeys =
+        CategoryNames.ToDictionary(p => p.Value, p => p.Key, StringComparer.OrdinalIgnoreCase);
+    public static IReadOnlyList<string> StandardCategories { get; } = CategoryNames.Values.ToArray();
+    internal static string CategoryLabel(string key) => CategoryNames.GetValueOrDefault(key, key);
+    internal static string CategoryKey(string label) => CategoryKeys.GetValueOrDefault(label.Trim(), label.Trim());
+
+    public sealed record Option<T>(T Key, string Value)
+    {
+        public override string ToString() => Value;
+    }
+
+    public static Option<NestedElementMode>[] NestedModes { get; } =
+    [
+        new(NestedElementMode.IgnoreNested, "Не учитывать вложенные"),
+        new(NestedElementMode.OnlyNested, "Только вложенные"),
+        new(NestedElementMode.All, "Все семейства"),
+    ];
+
+    public static Option<LeaderEndConditionMode>[] LeaderEndModes { get; } =
+    [
+        new(LeaderEndConditionMode.Attached, "Конец на элементе"),
+        new(LeaderEndConditionMode.Free, "Свободный конец"),
+    ];
+
+    public static Option<TagOrientationMode>[] OrientationModes { get; } =
+    [
+        new(TagOrientationMode.Horizontal, "Горизонтально"),
+        new(TagOrientationMode.Vertical, "Вертикально"),
+        new(TagOrientationMode.AlongElement, "Вдоль элемента"),
+    ];
+
+    public static Option<WallKindFilter>[] WallKinds { get; } =
+    [
+        new(WallKindFilter.Any, "Все стены"),
+        new(WallKindFilter.ExcludeCurtain, "Без витражей"),
+        new(WallKindFilter.OnlyCurtain, "Только витражи"),
+    ];
+
+    public static Option<FloorFunctionFilter>[] FloorFunctions { get; } =
+    [
+        new(FloorFunctionFilter.Any, "Все перекрытия"),
+        new(FloorFunctionFilter.StructuralOnly, "Только несущие"),
+        new(FloorFunctionFilter.FinishOrNonStructuralOnly, "Отделочные и ненесущие"),
+    ];
+
+    public static Option<SegmentOrientationFilter>[] SegmentOrientations { get; } =
+    [
+        new(SegmentOrientationFilter.Any, "Все направления"),
+        new(SegmentOrientationFilter.VerticalOnly, "Только вертикальные"),
+        new(SegmentOrientationFilter.HorizontalOnly, "Только горизонтальные"),
+    ];
+
+    public static Option<DeduplicationMode>[] DeduplicationModes { get; } =
+    [
+        new(DeduplicationMode.EveryElement, "Отдельная марка для каждого элемента"),
+        new(DeduplicationMode.OnePerMarkValuePerView, "Одна марка на каждое значение параметра"),
+        new(DeduplicationMode.OnePerRiserColumn, "Одна марка на стояк"),
+        new(DeduplicationMode.CollectorBranches, "От коллектора — концы веток и смены диаметра"),
+        new(DeduplicationMode.MultiLeaderGroup, "Общая марка с несколькими выносками"),
+    ];
 
     public MainViewModel(
         ProfileConfigurationStore store,
@@ -118,9 +177,8 @@ public sealed class MainViewModel : ViewModelBase
         DuplicateRuleCommand = new RelayCommand(DuplicateRule, () => SelectedProfile != null && SelectedRule != null);
         DeleteRuleCommand = new RelayCommand(DeleteRule, () => SelectedProfile != null && SelectedRule != null);
 
-        RunActiveViewCommand = new RelayCommand(() => Requested?.Invoke(ExecutionScopeMode.ActiveView), () => SelectedProfile != null);
+        RunActiveViewCommand = new RelayCommand(() => Requested?.Invoke(ExecutionScopeMode.ActiveView), () => SelectedProfile != null && !FromSheet && !HasSelectedBrowserViews);
         RunSelectedViewsCommand = new RelayCommand(() => Requested?.Invoke(ExecutionScopeMode.SelectedViewsInBrowser), () => SelectedProfile != null && HasSelectedBrowserViews);
-        ClearHighlightCommand = new RelayCommand(() => Requested?.Invoke(ExecutionScopeMode.ClearHighlight));
         UpdateCommand = new RelayCommand(() => Requested?.Invoke(ExecutionScopeMode.Update), () => CanUpdate);
     }
 
@@ -134,7 +192,7 @@ public sealed class MainViewModel : ViewModelBase
                 _store.ActiveProfileId = value?.Id;
                 OnPropertyChanged(nameof(TargetLabel));
                 OnPropertyChanged(nameof(CanUpdate));
-                Status = CanUpdate ? "Измените настройки и нажмите «Обновить»" : "Запустите расстановку для выбранного профиля";
+                Status = CanUpdate ? "Измените настройки и нажмите «Обновить»" : string.Empty;
                 ReloadRulesCollection();
                 NotifyProfilePropertiesChanged();
             }
@@ -183,70 +241,6 @@ public sealed class MainViewModel : ViewModelBase
         }
     }
 
-    public double LeaderAngleDegrees
-    {
-        get
-        {
-            if (SelectedProfile == null) return 45.0;
-            return SelectedProfile.TargetViewKind == ViewCategoryKind.Axonometric3D
-                ? SelectedProfile.Geometry.AxoLeaderAngleDegrees
-                : SelectedProfile.Geometry.PlanLeaderAngleDegrees;
-        }
-        set
-        {
-            if (SelectedProfile == null) return;
-            if (SelectedProfile.TargetViewKind == ViewCategoryKind.Axonometric3D)
-                SelectedProfile.Geometry.AxoLeaderAngleDegrees = value;
-            else
-                SelectedProfile.Geometry.PlanLeaderAngleDegrees = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public double LeaderLengthSheetMm
-    {
-        get
-        {
-            if (SelectedProfile == null) return 12.0;
-            return SelectedProfile.TargetViewKind == ViewCategoryKind.Axonometric3D
-                ? SelectedProfile.Geometry.AxoLeaderLengthSheetMm
-                : SelectedProfile.Geometry.PlanLeaderLengthSheetMm;
-        }
-        set
-        {
-            if (SelectedProfile == null) return;
-            if (SelectedProfile.TargetViewKind == ViewCategoryKind.Axonometric3D)
-                SelectedProfile.Geometry.AxoLeaderLengthSheetMm = value;
-            else
-                SelectedProfile.Geometry.PlanLeaderLengthSheetMm = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public double CollisionBufferSheetMm
-    {
-        get => SelectedProfile?.Geometry.CollisionBufferSheetMm ?? 1.5;
-        set { if (SelectedProfile != null) { SelectedProfile.Geometry.CollisionBufferSheetMm = value; OnPropertyChanged(); } }
-    }
-
-    public double ExtensionStepSheetMm
-    {
-        get => SelectedProfile?.Geometry.ExtensionStepSheetMm ?? 5.0;
-        set { if (SelectedProfile != null) { SelectedProfile.Geometry.ExtensionStepSheetMm = value; OnPropertyChanged(); } }
-    }
-
-    public int MaxExtensionIterations
-    {
-        get => SelectedProfile?.Geometry.MaxExtensionIterations ?? 4;
-        set { if (SelectedProfile != null) { SelectedProfile.Geometry.MaxExtensionIterations = value; OnPropertyChanged(); } }
-    }
-
-    public double SectionVerticalStepSheetMm
-    {
-        get => SelectedProfile?.Geometry.SectionVerticalStepSheetMm ?? 7.5;
-        set { if (SelectedProfile != null) { SelectedProfile.Geometry.SectionVerticalStepSheetMm = value; OnPropertyChanged(); } }
-    }
-
     public string CollisionColorHex
     {
         get
@@ -282,7 +276,6 @@ public sealed class MainViewModel : ViewModelBase
 
     public RelayCommand RunActiveViewCommand { get; }
     public RelayCommand RunSelectedViewsCommand { get; }
-    public RelayCommand ClearHighlightCommand { get; }
     public RelayCommand UpdateCommand { get; }
 
     private void ReloadRulesCollection()
@@ -292,7 +285,7 @@ public sealed class MainViewModel : ViewModelBase
         {
             foreach (var r in SelectedProfile.Rules.OrderBy(r => r.Priority))
             {
-                Rules.Add(new RuleEditorViewModel(r, _types));
+                Rules.Add(new RuleEditorViewModel(r, _types, SelectedProfile));
             }
         }
         SelectedRule = Rules.FirstOrDefault();
@@ -304,12 +297,6 @@ public sealed class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(AutoLock3DViews));
         OnPropertyChanged(nameof(IncludeLinkedElements));
         OnPropertyChanged(nameof(SkipTaggedMode));
-        OnPropertyChanged(nameof(LeaderAngleDegrees));
-        OnPropertyChanged(nameof(LeaderLengthSheetMm));
-        OnPropertyChanged(nameof(CollisionBufferSheetMm));
-        OnPropertyChanged(nameof(ExtensionStepSheetMm));
-        OnPropertyChanged(nameof(MaxExtensionIterations));
-        OnPropertyChanged(nameof(SectionVerticalStepSheetMm));
         OnPropertyChanged(nameof(CollisionColorHex));
         RelayCommand.RaiseCanExecuteChanged();
     }
@@ -346,6 +333,7 @@ public sealed class MainViewModel : ViewModelBase
             RequestProfileDetails?.Invoke("Редактирование профиля", profile.Name, profile.TargetViewKind) is not { } details) return;
         profile.Name = details.Name;
         profile.TargetViewKind = details.Kind;
+        SelectedRule?.RefreshViewDefaults();
         NotifyProfilePropertiesChanged();
     }
 
@@ -375,7 +363,7 @@ public sealed class MainViewModel : ViewModelBase
             Priority = (SelectedProfile.Rules.Count + 1) * 10
         };
         SelectedProfile.Rules.Add(rule);
-        var vm = new RuleEditorViewModel(rule, _types);
+        var vm = new RuleEditorViewModel(rule, _types, SelectedProfile);
         Rules.Add(vm);
         SelectedRule = vm;
     }
@@ -396,9 +384,14 @@ public sealed class MainViewModel : ViewModelBase
             TagTypeName = src.TagTypeName,
             TagTypeLeft = src.TagTypeLeft,
             TagTypeRight = src.TagTypeRight,
+            CollisionBufferSheetMm = src.CollisionBufferSheetMm,
+            ExtensionStepSheetMm = src.ExtensionStepSheetMm,
+            MaxExtensionIterations = src.MaxExtensionIterations,
+            SectionVerticalStepSheetMm = src.SectionVerticalStepSheetMm,
             ElbowLengthSheetMm = src.ElbowLengthSheetMm,
             LeaderLengthSheetMm = src.LeaderLengthSheetMm,
             LeaderAngleDegrees = src.LeaderAngleDegrees,
+            RespectSectionBox = src.RespectSectionBox,
             HasLeader = src.HasLeader,
             LeaderEndCondition = src.LeaderEndCondition,
             LeaderlessOrientation = src.LeaderlessOrientation,
@@ -429,7 +422,7 @@ public sealed class MainViewModel : ViewModelBase
             }
         };
         SelectedProfile.Rules.Add(copy);
-        var vm = new RuleEditorViewModel(copy, _types);
+        var vm = new RuleEditorViewModel(copy, _types, SelectedProfile);
         Rules.Add(vm);
         SelectedRule = vm;
     }

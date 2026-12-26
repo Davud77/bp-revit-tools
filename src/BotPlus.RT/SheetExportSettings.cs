@@ -13,6 +13,7 @@ internal sealed record SheetExportSettings
     internal const string Combined = "Объединённый PDF";
     internal const string Inherit = "Из набора";
     internal const string Standard = "По умолчанию";
+    internal const string DefaultDwgSetup = "ADSK_Все категории_Цвет как в проекте_2013";
     internal const string SheetSize = "По размеру листа";
     internal static readonly string[] Papers = [SheetSize, "ISO_A0","ISO_A1","ISO_A2","ISO_A3","ISO_A4",
         "ISO_B1","ISO_B2","ISO_B3","ISO_B4","ANSI_A","ANSI_B","ANSI_C","ANSI_D","ANSI_E",
@@ -39,13 +40,17 @@ internal sealed record SheetExportSettings
     public bool HideCrop { get; set; } = true;
     public bool Thin { get; set; }
     public bool Background { get; set; }
-    public string Setup { get; set; } = Standard;
-    public string Version { get; set; } = Inherit;
+    public bool DwgDefaultsApplied { get; set; }
+    public string Setup { get; set; } = DefaultDwgSetup;
+    public string Version { get; set; } = "2018";
     public string Units { get; set; } = Inherit;
     public string DwgColor { get; set; } = Inherit;
     public string Coordinates { get; set; } = Inherit;
-    public string Merge { get; set; } = Inherit;
+    public string Merge { get; set; } = "Объединить";
     public string Lines { get; set; } = Inherit;
+
+    internal SheetExportSettings ForProject(IEnumerable<string> setups) =>
+        Setup == DefaultDwgSetup && !setups.Contains(Setup) ? this with { Setup = Standard } : this;
 
     internal static string SettingsFile => Path.Combine(Path.GetDirectoryName(BotPlusSettings.FilePath)!, "sheet-export.json");
     internal static SheetExportSettings Read(string file)
@@ -53,7 +58,18 @@ internal sealed record SheetExportSettings
         try
         {
             if (File.Exists(file) && JsonSerializer.Deserialize<SheetExportSettings>(File.ReadAllText(file))
-                is { Groups: not null, Formats: not null } result) return result;
+                is { Groups: not null, Formats: not null } result)
+            {
+                // Older versions saved the entire settings file even when only PDF was used.
+                if (!result.DwgDefaultsApplied && result.Setup == Standard && result.Version == Inherit &&
+                    result.Units == Inherit && result.DwgColor == Inherit && result.Coordinates == Inherit &&
+                    result.Merge == Inherit && result.Lines == Inherit)
+                {
+                    var defaults = new SheetExportSettings();
+                    return result with { Setup = defaults.Setup, Version = defaults.Version, Merge = defaults.Merge };
+                }
+                return result;
+            }
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
         return new();
@@ -65,7 +81,8 @@ internal sealed record SheetExportSettings
         var temp = file + "." + Guid.NewGuid().ToString("N");
         try
         {
-            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(temp, JsonSerializer.Serialize(this with { DwgDefaultsApplied = true },
+                new JsonSerializerOptions { WriteIndented = true }));
             File.Move(temp, file, true);
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }

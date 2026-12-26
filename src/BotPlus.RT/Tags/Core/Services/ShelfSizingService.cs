@@ -133,12 +133,20 @@ public sealed partial class ShelfSizingService
         return Math.Max(2.0, maxLineWidth);
     }
 
+    internal static bool UseTerminalTypeName(ElementDescriptor element, TaggingRule rule) =>
+        rule.Id == "axo-vent-terminals" && rule.TagFamilyName == "ADSK_M_Воздухораспределители" &&
+        rule.TagTypeName == "ADSK_Марка / Расход_25" &&
+        !string.IsNullOrWhiteSpace(element.TypeName) &&
+        (!element.TryGetParameterValue("ADSK_Марка", ParameterScope.InstanceOrType, out _, out var mark) ||
+         string.IsNullOrWhiteSpace(mark) || mark.Trim() == "?");
+
     /// <summary>
     /// Builds representative preview text from element parameters for shelf sizing.
     /// Supports pipe-separated parameter fallbacks ("ParamA|ParamB") and formats inline pipe tags vs multi-line riser tags accurately.
     /// </summary>
     public string BuildPreviewText(ElementDescriptor element, TaggingRule rule)
     {
+        if (UseTerminalTypeName(element, rule)) return element.TypeName;
         var paramNames = rule.TextPreviewParameters.Count > 0
             ? rule.TextPreviewParameters
             : rule.FilterConditions.RequiredParameters.Select(r => r.ParameterName).ToList();

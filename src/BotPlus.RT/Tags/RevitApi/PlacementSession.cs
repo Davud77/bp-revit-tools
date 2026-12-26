@@ -60,10 +60,29 @@ internal sealed class PlacementSession
 
     private readonly Dictionary<(string Profile, string View), (PlacementSnapshot Settings, List<OwnedTag> Tags)> _runs = new();
 
+    private static (string? View, string? Section) ViewBounds(View view)
+    {
+        if (view is not View3D three) return default;
+        static string Point(XYZ p) => FormattableString.Invariant($"{p.X:R},{p.Y:R},{p.Z:R}");
+        static string Box(BoundingBoxXYZ box)
+        {
+            using (box)
+            {
+                var tf = box.Transform;
+                return string.Join(";", Point(box.Min), Point(box.Max), Point(tf.Origin),
+                    Point(tf.BasisX), Point(tf.BasisY), Point(tf.BasisZ));
+            }
+        }
+        var section = three.IsSectionBoxActive ? Box(three.GetSectionBox()) : "";
+        var crop = three.CropBoxActive ? Box(three.CropBox) : "";
+        return ($"{crop}|{Point(view.RightDirection)}|{Point(view.UpDirection)}|{view.Scale}", section);
+    }
+
     internal Plan Prepare(TaggingProfile profile, View view)
     {
         var kind = RevitViewAdapter.ClassifyView(view).Kind ?? profile.TargetViewKind;
-        var settings = new PlacementSnapshot(profile, kind);
+        var bounds = ViewBounds(view);
+        var settings = new PlacementSnapshot(profile, kind, bounds.View, bounds.Section);
         _runs.TryGetValue((profile.Id, view.UniqueId), out var prior);
         return new Plan(settings, settings.ChangesSince(prior.Settings), prior.Tags ?? []);
     }

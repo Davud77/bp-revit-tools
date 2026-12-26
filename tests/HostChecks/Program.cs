@@ -14,13 +14,19 @@ if (!app.Tabs.SetEquals(["BotPlus RT"]) || app.Panels[0] != "BotPlus")
     throw new Exception("The host must create one ribbon tab with BotPlus at the start");
 if (!app.Panels.TakeLast(4).SequenceEqual(["Виды", "Листы", "Копирование", "Горячие клавиши"]))
     throw new Exception("Unexpected position of Sheets panel");
+if (!RibbonPanel.Buttons.Where(id => id is "BotPlusViewManager" or "BotPlusViewRange" or "BotPlusSystems")
+    .SequenceEqual(["BotPlusViewManager", "BotPlusViewRange", "BotPlusSystems"]))
+    throw new Exception("Incorrect view commands");
+if (RibbonPanel.Buttons.Count(id => id == "BotPlusSystems") != 1) throw new Exception("Missing system filter");
 if (!RibbonPanel.Buttons.Where(id => id.StartsWith("BotPlusSheet")).SequenceEqual(
     ["BotPlusSheetManager", "BotPlusSheetStamp", "BotPlusSheetExport"]))
     throw new Exception("Incorrect sheet commands");
 if (!RibbonPanel.Buttons.Where(id => id.EndsWith("Tags")).SequenceEqual(
     ["BotPlusMatchTags", "BotPlusCopyTags", "BotPlusAutoTags", "BotPlusNormalizeTags"]))
     throw new Exception("Incorrect tag commands");
+if (!BotPlus.RT.ViewportTitles.Active) throw new Exception("Missing viewport handler");
 host.OnShutdown(app);
+if (BotPlus.RT.ViewportTitles.Active) throw new Exception("Viewport handler still active");
 if (!State.Calls.SequenceEqual(new[] { "start:mcp", "start:ac2revit", "start:ov", "start:openings", "start:ugo", "start:eom", "start:hotkeys", "stop:hotkeys", "stop:eom", "stop:ugo", "stop:openings", "stop:ov", "stop:ac2revit", "stop:mcp" }))
     throw new Exception("Incorrect module order");
 Console.WriteLine("PASS host loads modules in ribbon order and shuts down in reverse order");
@@ -60,6 +66,7 @@ State.Calls.Clear();
 var configuredApp = new UIControlledApplication();
 BotPlus.Shared.BotPlusSettings.HiddenPanels.UnionWith(["MCP", "Ac2Revit", "Отверстия", "ЭОМ", "Марки", "Спецификации", "Виды", "Листы", "Копирование", "Горячие клавиши"]);
 if (host.OnStartup(configuredApp) != Result.Succeeded) throw new Exception("Disabled module started");
+if (BotPlus.RT.ViewportTitles.Active) throw new Exception("Hidden Views registered viewport handler");
 host.OnShutdown(configuredApp);
 if (!State.Calls.SequenceEqual(new[] { "start:ov", "start:ugo", "stop:ugo", "stop:ov" }) || !configuredApp.Panels.SequenceEqual(new[] { "BotPlus", "Избранное" }))
     throw new Exception("Disabled modules were started or the host panels are missing");
@@ -97,3 +104,18 @@ filter.Reset();
 filter.Choices[2].Add("Без системы");
 Expect(5);
 Console.WriteLine("PASS selection filters, multi-system fittings, dimensions, reset");
+var names = new Dictionary<long,string> { [1] = "Вода", [2] = "Трубы" };
+var plan = new BotPlus.RT.ViewManagerRow(1, "Этаж", "План", "01", "ОВ", "А1", "", names);
+plan.Assigned.Add(1);
+plan.SetFilter(1, true);
+if (plan.State != "" || !plan.Matches("вода", "План", "01", "ОВ", 1, 1) ||
+    plan.Matches("", null, null, null, 2, null)) throw new Exception("View selection");
+plan.SetFilter(2, true);
+plan.SetFilter(1, false);
+if (plan.FilterNames != "Трубы" || plan.HasFilter(1) || plan.Changes.Count != 2) throw new Exception("Pending filters");
+plan.SetFilter(2, false);
+plan.SetFilter(1, true);
+var locked = new BotPlus.RT.ViewManagerRow(2, "Вид", "", "", "", "", "Шаблон", names);
+locked.SetFilter(1, true);
+if (locked.HasFilter(1) || plan.State != "") throw new Exception("Filter restrictions or undo");
+Console.WriteLine("PASS view manager filters, placement, restrictions, undo");

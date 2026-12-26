@@ -7,7 +7,7 @@ using Autodesk.Revit.UI.Selection;
 
 namespace BotPlus.RT;
 
-/// <summary>«Секущий диапазон» активного плана: уровень и смещение четырёх плоскостей, применение сразу, «Принять» — один Undo.</summary>
+/// <summary>«Секущий диапазон» активного плана: уровень и смещение четырёх плоскостей, просмотр после паузы, «Принять» — один Undo.</summary>
 [Transaction(TransactionMode.Manual)]
 public sealed class ViewRangeCommand : IExternalCommand
 {
@@ -36,15 +36,15 @@ public sealed class ViewRangeCommand : IExternalCommand
                 };
                 ask.AddCommandLink(TaskDialogCommandLinkId.CommandLink1, "Изменить диапазон в шаблоне");
                 if (ask.Show() != TaskDialogResult.CommandLink1) return Result.Cancelled;
-                target = template; note = $"Изменяется шаблон «{template.Name}».";
+                target = template; note = $"Шаблон «{template.Name}» обновится после нажатия «Принять».";
             }
             var genLevel = view.GenLevel ?? throw new InvalidOperationException("У плана нет связанного уровня.");
             double Mm(double feet) => UnitUtils.ConvertFromInternalUnits(feet, UnitTypeId.Millimeters);
             var levels = new FilteredElementCollector(doc).OfClass(typeof(Level)).Cast<Level>()
-                .Select(l => new LevelInfo(l.Id.Value, l.Name, Mm(l.Elevation))).ToList();
+                .Select(l => new LevelInfo(l.Id.Value, l.Name, Mm(l.ProjectElevation))).ToList();
             var associated = levels.First(l => l.Id == genLevel.Id.Value);
 
-            var range = target.GetViewRange();
+            using var range = target.GetViewRange();
             var rows = ViewRangePolicy.Planes.Select(plane =>
             {
                 var p = Plane(plane);
@@ -57,31 +57,46 @@ public sealed class ViewRangeCommand : IExternalCommand
 
             using var group = new TransactionGroup(doc, "BotPlus: секущий диапазон");
             group.Start();
-            var window = new ViewRangeWindow(rows, levels, associated, note);
+            var window = new ViewRangeWindow(rows, levels, associated, note, target.IsTemplate);
             new WindowInteropHelper(window) { Owner = data.Application.MainWindowHandle };
             window.Apply = changed =>
             {
                 using var t = new Transaction(doc, "BotPlus: секущий диапазон");
                 try
                 {
-                    t.Start();
-                    var r = target.GetViewRange();
+                    using var r = target.GetViewRange();
                     foreach (var row in changed)
                     {
                         var p = Plane(row.Plane);
-                        r.SetLevelId(p, row.Level.Kind switch
-                        {
-                            LevelKind.Associated => row.Plane == RangePlane.Cut ? PlanViewRange.Current : genLevel.Id,
-                            LevelKind.Above => PlanViewRange.LevelAbove,
-                            LevelKind.Below => PlanViewRange.LevelBelow,
-                            LevelKind.Unlimited => PlanViewRange.Unlimited,
-                            _ => new ElementId(row.Level.LevelId)
-                        });
+                        // Keep the original Revit reference for offset-only edits.
+                        var original = rows.First(x => x.Plane == row.Plane);
+                        if (row.Level.Kind != original.Level.Kind ||
+                            (row.Level.Kind == LevelKind.Level && row.Level.LevelId != original.Level.LevelId))
+                            r.SetLevelId(p, row.Level.Kind switch
+                            {
+                                LevelKind.Associated => target.IsTemplate || row.Plane == RangePlane.Cut ? PlanViewRange.Current : genLevel.Id,
+                                LevelKind.Above => PlanViewRange.LevelAbove,
+                                LevelKind.Below => PlanViewRange.LevelBelow,
+                                LevelKind.Unlimited => PlanViewRange.Unlimited,
+                                _ => new ElementId(row.Level.LevelId)
+                            });
+                        else if (r.GetLevelId(p) != range.GetLevelId(p))
+                            r.SetLevelId(p, range.GetLevelId(p));
                         if (row.Level.Kind != LevelKind.Unlimited) r.SetOffset(p, UnitUtils.ConvertToInternalUnits(row.OffsetMm, UnitTypeId.Millimeters));
                     }
+                    var errors = target.CheckPlanViewRangeValidity(r);
+                    if (errors.Count > 0) return "Revit отклонил диапазон: " + string.Join(", ", errors.Select(e => e switch
+                    {
+                        PlanViewRangeError.TopClipBelowCutPlane => "верхняя граница ниже секущей плоскости",
+                        PlanViewRangeError.BottomClipAboveCutPlane => "нижняя граница выше секущей плоскости",
+                        PlanViewRangeError.ViewDepthAboveBottomClip => "глубина выше нижней границы",
+                        PlanViewRangeError.ViewDepthBelowTopClip => "глубина ниже верхней границы",
+                        _ => e.ToString()
+                    }));
+                    t.Start();
                     target.SetViewRange(r);
                     if (t.Commit() != TransactionStatus.Committed) return "Revit отклонил диапазон.";
-                    ui.RefreshActiveView();
+                    if (!target.IsTemplate) ui.RefreshActiveView();
                     return null;
                 }
                 catch (Exception error)

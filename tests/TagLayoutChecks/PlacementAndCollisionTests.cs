@@ -85,6 +85,44 @@ public sealed class PlacementAndCollisionTests
     }
 
     [Fact]
+    public void ParallelDuctsOnlyShareCompactLeaderPositions()
+    {
+        var frame = new ViewCoordinateFrame(Vec3.Zero, new Vec3(1,0,0), new Vec3(0,1,0), new Vec3(0,0,1), 100);
+        var rule = new TaggingRule { DeduplicationMode = DeduplicationMode.MultiLeaderGroup,
+            GroupingParameterName = "Имя системы", MultiLeaderRadiusMm = 600, HasLeader = true };
+        ElementDescriptor Run(int id, double start, double end, double y) => new()
+        {
+            ElementId = id, SystemName = "В 4", IsLinear = true, VisibleLengthMm = (end-start)*304.8,
+            ModelLineStart = new Vec3(start,y,0), ModelLineEnd = new Vec3(end,y,0),
+            ScreenLineStart = new Vec2(start,y), ScreenLineEnd = new Vec2(end,y),
+            ModelAnchorPoint = new Vec3((start+end)/2,y,0), ScreenAnchorPoint = new Vec2((start+end)/2,y),
+            AlternativeScreenAnchors = id == 1 ? [new Vec2(3,0), new Vec2(37,0)] : []
+        };
+        var groups = new GroupingPlanner().BuildGroups([Run(1,0,40,0), Run(2,0,6,1), Run(3,34,40,1.4)],rule,frame);
+        Assert.Equal(2, groups.Count);
+        var shared = Assert.Single(groups.Where(g => g.Elements.Count == 2));
+        var candidates = new PlacementPlanner(new ShelfSizingService()).BuildCandidates(shared, ViewCategoryKind.Plan, frame, new ProfileGeometrySettings());
+        Assert.NotEmpty(candidates);
+        Assert.All(candidates, c => Assert.True(c.AnchorScreen.DistanceTo(
+            shared.Elements[1].BranchAnchor(c.AnchorScreen, frame, false)) <= 600/304.8));
+    }
+
+    [Theory]
+    [InlineData(600, 100, 1.5)]
+    [InlineData(3000, 50, 1.2)]
+    public void MultiLeaderSpanIsCheckedBetweenSecondaryTips(double radius, int scale, double offset)
+    {
+        var frame = new ViewCoordinateFrame(Vec3.Zero, new Vec3(1,0,0), new Vec3(0,1,0), new Vec3(0,0,1), scale);
+        var rule = new TaggingRule { DeduplicationMode = DeduplicationMode.MultiLeaderGroup,
+            GroupingParameterName = "Имя системы", MultiLeaderRadiusMm = radius };
+        ElementDescriptor Point(int id, double x) => new() { ElementId = id, SystemName = "В 4",
+            VisibleLengthMm = id == 1 ? 1 : 0, ModelAnchorPoint = new Vec3(x,0,0), ScreenAnchorPoint = new Vec2(x,0) };
+        var groups = new GroupingPlanner().BuildGroups([Point(1,0), Point(2,-offset), Point(3,offset)],rule,frame);
+        Assert.Equal(2, groups.Count);
+        Assert.Equal(3, groups.Sum(g => g.Elements.Count));
+    }
+
+    [Fact]
     public void GroupingPlanner_MultiLeaderGroup_ClustersNearbyElementsWithSameKey()
     {
         var planner = new GroupingPlanner();

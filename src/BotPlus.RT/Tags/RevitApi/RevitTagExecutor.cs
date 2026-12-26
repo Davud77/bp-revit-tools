@@ -14,6 +14,7 @@ public enum Lock3DDecision
 
 internal sealed class RevitTagExecutor
 {
+    private sealed class OutsideViewException() : Exception("Марка не помещается внутри границ 3D-вида.");
     private readonly ShelfSizingService _shelfSizing = new();
     private readonly RuleFilterEngine _filterEngine = new();
     private readonly GroupingPlanner _groupingPlanner = new();
@@ -114,7 +115,7 @@ internal sealed class RevitTagExecutor
                     ProcessSingleView(doc, view, kind.Value, profile, plan.Changed, symbolCatalog, viewResult, pending, progress);
 
                 var failed = pending.SkippedElements.FirstOrDefault(e =>
-                    (e.Reason is SkipReason.TagSymbolNotFound or SkipReason.PlacementFailed)
+                    (e.Reason is SkipReason.TagSymbolNotFound or SkipReason.PlacementFailed or SkipReason.OutsideCropBox)
                     && plan.Previous.Any(t => t.RuleId == e.RuleId));
                 if (failed != null)
                     throw new InvalidOperationException($"Старые марки сохранены. {failed.Details}");
@@ -174,7 +175,6 @@ internal sealed class RevitTagExecutor
         viewResult.ViewScale = view.Scale;
 
         var snapshot = RevitViewAdapter.CaptureViewSnapshot(doc, view);
-        var extracted = RevitElementExtractor.ExtractCandidateElements(doc, view, snapshot, profile);
 
         var resolver = new CollisionResolver();
         resolver.AddObstacles(snapshot.Obstacles);
@@ -200,13 +200,20 @@ internal sealed class RevitTagExecutor
         // Match elements against rules
         var elementByDescriptor = new Dictionary<ElementDescriptor, ExtractedRevitElement>();
         var groupsAll = new List<TagTargetGroup>();
-        var matchedAnyRule = new HashSet<ElementDescriptor>();
+        // A pipe can participate in both a bounded and an unrestricted rule.
+        // Keep separate descriptors but share the collision map across all rules.
+        bool UsesSection(TaggingRule rule) => snapshot.Section != null && rule.RespectSectionBox;
+        var batches = enabledRules.GroupBy(UsesSection).ToDictionary(g => g.Key,
+            g => RevitElementExtractor.ExtractCandidateElements(doc, view, snapshot.ForSection(g.Key), profile, g.ToList()));
+        static (long?, long) Key(ElementDescriptor d) => (d.LinkInstanceId, d.ElementId);
+        var matchedAnyRule = new HashSet<(long?, long)>();
+        var indexedRisers = new HashSet<(long?, long)>();
         var deferredSkips = new List<(ElementDescriptor Desc, TaggingRule Rule, SkipReason Reason, string Details)>();
 
-        foreach (var item in extracted)
+        foreach (var item in batches.OrderByDescending(g => g.Key).SelectMany(g => g.Value))
         {
             elementByDescriptor[item.Descriptor] = item;
-            if (item.Descriptor.IsVertical)
+            if (item.Descriptor.IsVertical && indexedRisers.Add(Key(item.Descriptor)))
             {
                 // Ensure every vertical riser (including linked risers) has a clean keep-out circle on plans
                 var minRiserHalf = snapshot.Frame.SheetMmToModelFeet(2.0);
@@ -227,7 +234,7 @@ internal sealed class RevitTagExecutor
             var ruleSummary = GetOrCreateRuleSummary(report, rule);
             var matchedForRule = new List<ElementDescriptor>();
 
-            foreach (var item in extracted)
+            foreach (var item in batches[UsesSection(rule)])
             {
                 var desc = item.Descriptor;
                 if (!_filterEngine.MatchesCategory(desc, rule))
@@ -264,21 +271,23 @@ internal sealed class RevitTagExecutor
                     continue;
                 }
 
-                matchedAnyRule.Add(desc);
+                matchedAnyRule.Add(Key(desc));
                 ruleSummary.MatchedElements++;
                 matchedForRule.Add(desc);
             }
 
-            var groups = _groupingPlanner.BuildGroups(matchedForRule, rule);
+            var groups = rule.DeduplicationMode == DeduplicationMode.CollectorBranches
+                ? CollectorNetwork.Build(batches[UsesSection(rule)], matchedForRule, rule, snapshot.Frame)
+                : _groupingPlanner.BuildGroups(matchedForRule, rule, snapshot.Frame);
             ruleSummary.GroupsBuilt += groups.Count;
             groupsAll.AddRange(groups);
         }
 
         // Only log actionable skips for elements that were NOT claimed by any rule on this view
-        var recordedUnmatchedSkips = new HashSet<ElementDescriptor>();
+        var recordedUnmatchedSkips = new HashSet<(long?, long)>();
         foreach (var (desc, rule, reason, details) in deferredSkips)
         {
-            if (!matchedAnyRule.Contains(desc) && recordedUnmatchedSkips.Add(desc))
+            if (!matchedAnyRule.Contains(Key(desc)) && recordedUnmatchedSkips.Add(Key(desc)))
             {
                 RecordSkip(desc, view, rule, reason, details, viewResult, report);
             }
@@ -289,9 +298,10 @@ internal sealed class RevitTagExecutor
             return;
         }
 
-        // Sort deterministically: rule priority -> left-to-right -> top-to-bottom
+        var density = CollectorBranches.Density(groupsAll, snapshot.Frame, profile.Geometry);
         groupsAll = groupsAll
             .OrderBy(g => g.Rule.Priority)
+            .ThenByDescending(g => density.GetValueOrDefault(g))
             .ThenBy(g => g.PrimaryElement.ScreenAnchorPoint.X)
             .ThenByDescending(g => g.PrimaryElement.ScreenAnchorPoint.Y)
             .ToList();
@@ -339,6 +349,36 @@ internal sealed class RevitTagExecutor
                     snapshot.Frame,
                     profile.Geometry,
                     axoLadderSlots != null && axoLadderSlots.TryGetValue(group, out var slot) ? slot : 0);
+
+            var bounds = snapshot.ForSection(rule.RespectSectionBox);
+            var bounded = view is View3D && (bounds.Section != null || bounds.CropBoxScreen.HasValue);
+            bool Fits(PlacementCandidate p)
+            {
+                if (!bounds.Inside3D(p.TagBoxScreen) || !bounds.Inside3D(p.HeadScreen)) return false;
+                if (!rule.HasLeader) return true;
+                if (!bounds.Inside3D(p.AnchorScreen) || !bounds.Inside3D(p.ElbowScreen)) return false;
+                if (group.Elements.Count > 1)
+                {
+                    foreach (var member in group.Elements)
+                    {
+                        var tip = member.BranchAnchor(p.AnchorScreen, snapshot.Frame, rule.AnchorAtTerminalEnd);
+                        if (!bounds.Inside3D(tip) || !bounds.Inside3D(p.BranchElbow(tip.X))) return false;
+                    }
+                }
+                return true;
+            }
+
+            var allCandidates = candidates;
+            if (bounded)
+            {
+                candidates = allCandidates.Where(Fits);
+                if (!candidates.Any())
+                {
+                    RecordSkip(primaryDesc, view, rule, SkipReason.OutsideCropBox,
+                        "Нет места внутри границ 3D-вида.", viewResult, report);
+                    continue;
+                }
+            }
 
             var finalResolution = resolver.Resolve(
                 candidates,
@@ -395,11 +435,21 @@ internal sealed class RevitTagExecutor
                     chosen,
                     snapshot.Frame,
                     rule.HasLeader ? snapshot.Frame.SheetMmToModelFeet(rule.ResolveElbowLength(profile.Geometry)) : 0,
-                    measured =>
+                    (measured, headBounds) =>
                     {
-                        if (measured.TagBoxScreen == chosen.TagBoxScreen) return chosen = measured;
-                        finalResolution = resolver.Refine(measured, candidates, snapshot.Frame, profile.Geometry,
-                            snapshot.CropBoxScreen, enforceInsideCrop, primaryDesc.ElementId, group);
+                        bool MeasuredFits(PlacementCandidate p) => Fits(p) &&
+                            bounds.Inside3D(headBounds.Translate(p.HeadScreen - measured.HeadScreen));
+                        if (measured.TagBoxScreen == chosen.TagBoxScreen && (!bounded || MeasuredFits(measured)))
+                            return chosen = measured;
+                        try
+                        {
+                            finalResolution = resolver.Refine(measured, allCandidates, snapshot.Frame, profile.Geometry,
+                                snapshot.CropBoxScreen, enforceInsideCrop, primaryDesc.ElementId, group, bounded ? MeasuredFits : null);
+                        }
+                        catch (ArgumentException ex) when (bounded && ex.ParamName == "candidates")
+                        {
+                            throw new OutsideViewException();
+                        }
                         return chosen = finalResolution.ChosenCandidate;
                     });
 
@@ -408,6 +458,27 @@ internal sealed class RevitTagExecutor
                 (tag, registeredBox) = created.Value;
                 doc.Regenerate();
                 if (rule.HasLeader) LeaderGeometry.VerifyPlacement(tag, snapshot.Frame, chosen, group.Elements.Count);
+                if (bounded)
+                {
+                    if (!Fits(chosen) || !bounds.Inside3D(snapshot.Frame.ProjectToScreen(RevitConverters.ToVec3(tag.TagHeadPosition))))
+                        throw new OutsideViewException();
+                    if (!tag.HasLeader)
+                    {
+                        var actual = RevitConverters.ProjectBoundingBox(tag.get_BoundingBox(view), snapshot.Frame);
+                        if (!actual.HasValue || !bounds.Inside3D(actual.Value)) throw new OutsideViewException();
+                    }
+                    else
+                    {
+                        foreach (var reference in tag.GetTaggedReferences())
+                        {
+                            if (!bounds.Inside3D(snapshot.Frame.ProjectToScreen(RevitConverters.ToVec3(tag.GetLeaderElbow(reference)))))
+                                throw new OutsideViewException();
+                            if (tag.LeaderEndCondition == LeaderEndCondition.Free &&
+                                !bounds.Inside3D(snapshot.Frame.ProjectToScreen(RevitConverters.ToVec3(tag.GetLeaderEnd(reference)))))
+                                throw new OutsideViewException();
+                        }
+                    }
+                }
                 symbol = (FamilySymbol)doc.GetElement(tag.GetTypeId());
                 if (placement.Commit() != TransactionStatus.Committed)
                     throw new InvalidOperationException("Revit отклонил размещение марки");
@@ -416,7 +487,7 @@ internal sealed class RevitTagExecutor
             catch (Exception ex)
             {
                 if (placement.GetStatus() == TransactionStatus.Started) placement.RollBack();
-                RecordSkip(primaryDesc, view, rule, SkipReason.PlacementFailed, ex.Message, viewResult, report);
+                RecordSkip(primaryDesc, view, rule, ex is OutsideViewException ? SkipReason.OutsideCropBox : SkipReason.PlacementFailed, ex.Message, viewResult, report);
                 continue;
             }
             resolver.RegisterPlacedTag(tag.Id.Value, registeredBox, $"{rule.TagFamilyName} #{tag.Id.Value}");
@@ -521,7 +592,7 @@ internal sealed class RevitTagExecutor
         PlacementCandidate chosen,
         ViewCoordinateFrame frame,
         double elbowGap,
-        Func<PlacementCandidate, PlacementCandidate> refine)
+        Func<PlacementCandidate, Rect2D, PlacementCandidate> refine)
     {
         var rule = group.Rule;
         var depth = frame.ProjectDepth(primaryRevit.Descriptor.ModelAnchorPoint);
@@ -600,9 +671,10 @@ internal sealed class RevitTagExecutor
                 var start = LeaderGeometry.FindShelfStart(tag, view, frame, headScreen, length);
                 box = TagNormalization.ShelfBounds(box, headScreen, length, symbol.FamilyName, start);
             }
-            chosen = refine(TagNormalization.AlignShelf(chosen, headScreen, box, elbowGap));
+            var aligned = TagNormalization.AlignShelf(chosen, headScreen, box, elbowGap);
+            chosen = refine(aligned, (measured ?? box).Translate(aligned.HeadScreen - headScreen));
         }
-        else chosen = refine(chosen with { TagBoxScreen = box });
+        else chosen = refine(chosen with { TagBoxScreen = box }, measured ?? box);
         var alignedHeadScreen = chosen.HeadScreen;
         var registeredHeadBox = chosen.TagBoxScreen;
         var alignedHead3D = RevitConverters.ToXyz(frame.UnprojectFromScreen(alignedHeadScreen, depth));
@@ -723,8 +795,17 @@ internal sealed class RevitTagExecutor
                 ? rule.TagTypeRight
                 : rule.TagTypeName);
 
+        if (rule.Id == "vk-water-plan-risers" && element.IsVertical &&
+            preferredTypeSpec == "Сокращение_Номер стояка_Внешний диаметр_Толщина стенки_13" &&
+            (!element.TryGetParameterValue("ADSK_Номер стояка", ParameterScope.InstanceOrType, out _, out var number)
+                || string.IsNullOrWhiteSpace(number) || number.Trim() == "?"))
+            preferredTypeSpec = "Сокращение_Диаметр_13";
+
         const StringSplitOptions split = StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries;
-        var types = $"{preferredTypeSpec}|{rule.TagTypeName}".Split('|', split)
+        var typeSpec = preferredTypeSpec == rule.TagTypeName && ShelfSizingService.UseTerminalTypeName(element, rule)
+            ? "Имя типоразмера_25"
+            : $"{preferredTypeSpec}|{rule.TagTypeName}";
+        var types = typeSpec.Split('|', split)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var byLength = rule.AutoShelfMode == AutoShelfMode.ByTypeName;
         var target = byLength ? _shelfSizing.ComputeTargetStep5ShelfSheetMm(element, rule) : 0;
